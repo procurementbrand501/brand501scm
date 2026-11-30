@@ -621,7 +621,10 @@
                 s.stockQty += b.stockQty; s.stockVal += b.stockVal; s.airQty += b.airQty; s.airVal += b.airVal; s.seaQty += b.seaQty; s.seaVal += b.seaVal; });
         });
         const n = v => v.toLocaleString();
-        let h = `<tr><th>권역</th><th>보관 수량</th><th>보관 자산액</th><th>✈️ 항공 이동중</th><th>🚢 해상 이동중</th><th>이동중 자산액</th><th>합계 자산액</th></tr>`;
+        let h = `<tr><th>권역</th><th>보관 수량</th><th>보관 자산액</th><th>✈️ 항공 이동중</th><th>🚢 해상 이동중</th><th>이동중 자산액</th><th>합계 자산액</th><th>🐢 부진 자산액</th><th>부진 비중</th></tr>`;
+        const SR = computeSlow().T.reg;
+        const slowOf = k => SR[k] ? SR[k].v[2] + SR[k].v[3] : 0;
+        let slowSum = 0;
         const T = { stockQty: 0, stockVal: 0, airQty: 0, airVal: 0, seaQty: 0, seaVal: 0 };
         regs.forEach(r => {
             const s = sums[r.key];
@@ -629,10 +632,13 @@
             const hasTr = TRANSIT_REGIONS.includes(r.key);
             h += `<tr><td>${regionLabel(r)}</td><td>${n(s.stockQty)}</td><td>${formatEok(s.stockVal)}</td>
                 <td>${hasTr ? n(s.airQty) : '-'}</td><td>${hasTr ? n(s.seaQty) : '-'}</td>
-                <td>${hasTr ? formatEok(s.airVal + s.seaVal) : '-'}</td><td><strong>${formatEok(s.stockVal + s.airVal + s.seaVal)}</strong></td></tr>`;
+                <td>${hasTr ? formatEok(s.airVal + s.seaVal) : '-'}</td><td><strong>${formatEok(s.stockVal + s.airVal + s.seaVal)}</strong></td>
+                <td class="slow-val">${formatEok(slowOf(r.key))}</td><td>${s.stockVal ? (slowOf(r.key) / s.stockVal * 100).toFixed(0) + '%' : '-'}</td></tr>`;
+            slowSum += slowOf(r.key);
         });
         h += `<tr class="val-total"><td>합계</td><td>${n(T.stockQty)}</td><td>${formatEok(T.stockVal)}</td><td>${n(T.airQty)}</td><td>${n(T.seaQty)}</td>
-            <td>${formatEok(T.airVal + T.seaVal)}</td><td>${formatEok(T.stockVal + T.airVal + T.seaVal)}</td></tr>`;
+            <td>${formatEok(T.airVal + T.seaVal)}</td><td>${formatEok(T.stockVal + T.airVal + T.seaVal)}</td>
+            <td class="slow-val">${formatEok(slowSum)}</td><td>${T.stockVal ? (slowSum / T.stockVal * 100).toFixed(0) + '%' : '-'}</td></tr>`;
         document.getElementById('val-summary').innerHTML = h;
         const miss = missingCostRows(regs);
         document.getElementById('val-warning').innerHTML = miss.length
@@ -662,23 +668,30 @@
         const regs = valueRegions(true);
         const perCode = {}, gStock = {};
         rawData.forEach(row => {
-            const total = regs.reduce((a, r) => a + (Number(row[`${r.key}_stock`]) || 0), 0);
+            const byR = {};
+            regs.forEach(r => { byR[r.key] = Number(row[`${r.key}_stock`]) || 0; });
+            const total = Object.values(byR).reduce((a, b) => a + b, 0);
             const g = groupKeyOf(row);
             gStock[g] = (gStock[g] || 0) + total;
-            perCode[row.code] = { row, g, total };
+            perCode[row.code] = { row, g, total, byR };
         });
         const gMonths = {};
         Object.keys(gStock).forEach(g => {
             const a = monthAvgOut(SLOW.out_group[g]).avg;
             gMonths[g] = gStock[g] <= 0 ? 0 : (a > 0 ? gStock[g] / a : Infinity);
         });
-        const T = { o: [0, 0, 0, 0], oq: [0, 0, 0, 0], noOut: 0 };
+        const T = { o: [0, 0, 0, 0], oq: [0, 0, 0, 0], noOut: 0, reg: {} };   // reg[권역] = { q: [..], v: [..] } (2026-11-30 권역별 부진)
+        regs.forEach(r => { T.reg[r.key] = { q: [0, 0, 0, 0], v: [0, 0, 0, 0] }; });
         Object.values(perCode).forEach(p => {
             p.months = gMonths[p.g];
             p.tier = monthsTier(p.months);
             p.slowQty = p.tier ? p.total : 0;
             p.slowVal = p.slowQty * costOf(p.row);
-            if (p.tier) { T.o[p.tier] += p.slowVal; T.oq[p.tier] += p.slowQty; if (p.months === Infinity) T.noOut += p.slowVal; }
+            if (p.tier) {
+                T.o[p.tier] += p.slowVal; T.oq[p.tier] += p.slowQty; if (p.months === Infinity) T.noOut += p.slowVal;
+                const c = costOf(p.row);
+                Object.entries(p.byR).forEach(([k, q]) => { if (q) { T.reg[k].q[p.tier] += q; T.reg[k].v[p.tier] += q * c; } });
+            }
         });
         _slowCache = { perCode, gMonths, T };
         return _slowCache;
@@ -692,6 +705,7 @@
     function renderSlowSummary() {
         const { T } = computeSlow();
         const n = v => Math.round(v).toLocaleString();
+        const regs = valueRegions(false);
         const ms = SLOW.months || [];
         const mon = k => parseInt(k.split('-')[1]) + '월';
         const per = ms.length ? `1개월=${mon(ms[ms.length - 1])} · 2개월=${mon(ms[ms.length - 2] || ms[0])}~${mon(ms[ms.length - 1])} · 3개월=${mon(ms[0])}~${mon(ms[ms.length - 1])}` : '출고 데이터 없음';
@@ -699,11 +713,14 @@
         document.getElementById('slow-summary').innerHTML = `
             <tr><th>판정 기준</th><th colspan="2"><span class="slow-badge slow-t2">경고</span> 소진 12개월 초과~18개월</th><th colspan="2"><span class="slow-badge slow-t3">심각</span> 18개월 초과 · 출고 없음</th><th colspan="2">부진 합계</th></tr>
             <tr><th></th><th>수량</th><th>자산액</th><th>수량</th><th>자산액</th><th>수량</th><th>자산액</th></tr>
-            <tr class="slow-total"><td>📦 보관 재고 (출고 기준)</td>
-                ${cell(T.oq[2], T.o[2])}${cell(T.oq[3], T.o[3])}${cell(T.oq[2] + T.oq[3], T.o[2] + T.o[3])}</tr>`;
+            ${regs.map(r => { const g = T.reg[r.key]; return (g.q[2] + g.q[3]) ? `<tr><td>${regionLabel(r)}</td>
+                ${cell(g.q[2], g.v[2])}${cell(g.q[3], g.v[3])}${cell(g.q[2] + g.q[3], g.v[2] + g.v[3])}</tr>` : ''; }).join('')}
+            <tr class="slow-total"><td>합계${regs.length < valueRegions(true).length ? ' (선택 권역)' : ''}</td>
+                ${(() => { const s = [2, 3].map(t => regs.reduce((a, r) => [a[0] + T.reg[r.key].q[t], a[1] + T.reg[r.key].v[t]], [0, 0]));
+                    return cell(s[0][0], s[0][1]) + cell(s[1][0], s[1][1]) + cell(s[0][0] + s[1][0], s[0][1] + s[1][1]); })()}</tr>`;
         document.getElementById('slow-note').innerHTML =
             `• 월평균 출고 = (1개월 총량 + 2개월 총량÷2 + 3개월 총량÷3) ÷ 3 · ${per} · 출고 = US/UK 수불부(총합−fake), EU/JP 판매 파일<br>` +
-            `• 소진 예상 개월 = 통합 제품명의 전 권역 보관 재고 ÷ 월평균 출고 (구코드·신코드를 합쳐서 판단) · 12개월 이하는 부진 아님 · 심각 중 '출고 없음'(3개월 출고 0) ${formatEok(T.noOut)}`;
+            `• 소진 예상 개월 = 통합 제품명의 전 권역 보관 재고 ÷ 월평균 출고 (구코드·신코드를 합쳐서 판단) · 부진으로 판정된 품목의 재고를 보관 권역별로 나눠 집계 · 12개월 이하는 부진 아님 · 심각 중 '출고 없음'(3개월 출고 0) ${formatEok(T.noOut)}`;
     }
     function toggleSlowOnly() {
         slowOnly = !slowOnly;
