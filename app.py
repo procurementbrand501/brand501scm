@@ -761,8 +761,9 @@ def parse_domestic_inbound(file_path):
     return result
 
 
-def parse_product_cost(file_path, sheet_name='입고 스케줄_상세'):
-    """입고 스케줄_상세 시트에서 품목코드별 원가(E열 '원가(vat+)') 추출 → 재고 금액 계산에 사용"""
+def parse_product_cost(file_path, sheet_name='포캐스팅'):
+    """포캐스팅 시트에서 품목코드별 원가(E열 '원가(vat+)') 추출 → 재고 금액 계산에 사용
+    (2026-11-30 사용자 지시로 입고 스케줄_상세 → 포캐스팅 탭으로 변경. 두 탭 원가는 전환 시점에 전부 동일)"""
     if not os.path.exists(file_path):
         return {}
     try:
@@ -2387,7 +2388,7 @@ def run_dashboard_generator():
     domestic_inbound = parse_domestic_inbound(excel_inbound)
 
     print("🔄 [5.6/7] 원가/PLC 상태 파싱 중...")
-    product_cost = parse_product_cost(excel_inbound)
+    product_cost = parse_product_cost(excel_inbound, '포캐스팅')
     product_status = parse_product_status(excel_inbound)
     product_mfr = parse_manufacturer(excel_inbound)
     print(f"   > 원가 매칭 가능 SKU: {len(product_cost)}개, PLC 상태 정보: {len(product_status)}개, 제조사 매핑: {len(product_mfr)}개")

@@ -543,7 +543,7 @@
     const gradeMeta = __GRADE_META_FROM_PYTHON__;  // 리뉴얼: 층별화 기간·등급 분포
 
     /* ══════════ 재고자산액 (2026-11-30) ══════════
-       금액 = 수량 × 원가(vat+, 입고 스케줄_상세 E열). 개별 코드(rawData) 기준으로 계산하고,
+       금액 = 수량 × 원가(vat+, 포캐스팅 파일 '포캐스팅' 탭 E열). 개별 코드(rawData) 기준으로 계산하고,
        통합 제품명은 코드별 금액을 합산 — 그룹 안 코드마다 원가가 달라도 정확함. */
     const UNIT_COST = (gradeMeta && gradeMeta.unit_cost) || {};
     const TRANSIT_REGIONS = ['us', 'uk', 'eu', 'jp'];
@@ -636,7 +636,7 @@
         document.getElementById('val-summary').innerHTML = h;
         const miss = missingCostRows(regs);
         document.getElementById('val-warning').innerHTML = miss.length
-            ? `<span title="${miss.map(r => r.code).join(', ')}" style="cursor:help;">⚠️ 원가(입고 스케줄_상세)가 없는 코드 ${miss.length}개는 금액 0원으로 계산됨 (마우스를 올리면 코드 목록)</span>`
+            ? `<span title="${miss.map(r => r.code).join(', ')}" style="cursor:help;">⚠️ 원가(포캐스팅 탭 E열)가 없는 코드 ${miss.length}개는 금액 0원으로 계산됨 (마우스를 올리면 코드 목록)</span>`
             : '';
     }
 
