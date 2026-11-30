@@ -2188,8 +2188,8 @@ def enrich_v2_fields(json_tab1, json_tab2, master_df, sales_files, excluded_code
 
 # ──────────────────────────────────────────
 # 부진 재고 (2026-11-30)
-#  - 유통기한 있는 재고: 잔여 유통기한 12~18개월 / 6~12개월 미만 / 6개월 미만 (일반 재고 파일 Lot별 '잔여 유효기간 (일)')
-#  - 유통기한 없는 재고: 월평균 출고 = (1개월 총량 + 2개월 총량÷2 + 3개월 총량÷3) ÷ 3 → 소진 예상 개월
+#  - (유통기한 기준은 2026-11-30 대시보드에서 제외 — parse_expiry_lots는 보관만)
+#  - 모든 보관 재고: 월평균 출고 = (1개월 총량 + 2개월 총량÷2 + 3개월 총량÷3) ÷ 3 → 소진 예상 개월
 #    12 초과~18 = 경고 / 18 초과(출고 없음 포함) = 심각, 12개월 이하는 부진 아님. 판정은 통합 제품명 단위(코드 전환 대응), 화면에서 계산.
 # ──────────────────────────────────────────
 DAYS_PER_MONTH = 30.4375
@@ -2239,16 +2239,14 @@ def build_slow_stock_meta(months, month_out, code2group, json_tab1):
         acc = out_group.setdefault(g, [0] * len(ms))
         for i, q in enumerate(vec):
             acc[i] += q
-    exp, exp_file = parse_expiry_lots()
+    # 유통기한 기준은 대시보드에서 제외 (2026-11-30 사용자 요청 — 유통기한이 기록된 재고가 일부 창고뿐).
+    # parse_expiry_lots()는 나중에 다시 쓸 수 있게 남겨 둠.
     shown = {str(r['code']).strip().upper() for r in json_tab1}
-    print(f"   > 부진재고: 출고 {keys[0]}~{keys[-1]} · 유통기한 Lot 있는 코드 {len(exp)}개"
-          f" (재고 {sum(sum(v[:3]) + v[3] for v in exp.values()):,}개, 18개월 이하 {sum(sum(v[:3]) for v in exp.values()):,}개)")
+    print(f"   > 부진재고: 출고 {keys[0]}~{keys[-1]} 기준 (소진 예상 12개월 초과 = 부진)")
     return {
         "months": keys,
         "out_code": {c: v for c, v in out_code.items() if c in shown},
         "out_group": out_group,
-        "expiry": {c: v for c, v in exp.items() if c in shown},
-        "expiry_file": os.path.basename(exp_file) if exp_file else None,
     }
 
 
