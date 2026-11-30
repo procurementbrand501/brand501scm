@@ -1502,6 +1502,9 @@ def parse_ledger_file(path):
         code = str(code).strip().upper()
         if not code or code == 'SKU':
             continue
+        # 합계 행(SKU 칸에 '합계' 등)은 건너뜀 — 그대로 두면 '합계'라는 품목코드로 집계됨 (2026-11-30)
+        if code.replace(' ', '') in ('합계', '총합계', '총계', '소계', 'TOTAL', 'GRANDTOTAL', 'SUM'):
+            continue
         f = parse_int(df.iat[r, fake_col]) if fake_col is not None else 0
         q = parse_int(df.iat[r, total_col]) - f
         result[code] = result.get(code, 0) + q
