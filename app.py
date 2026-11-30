@@ -1928,6 +1928,7 @@ def enrich_v2_fields(json_tab1, json_tab2, master_df, sales_files, excluded_code
     months = prev_full_months(3)
     ledger, ledger_files, ledger_fake = load_ledger_outbound(months)
     region_qty = {r: {} for r in GRADE_REGIONS}
+    month_out = {}   # 부진재고용: 코드 → {(y, m): 전 권역 출고 합계} (등급과 같은 출처: US/UK 수불부, EU/JP 판매 파일)
     sources = {}
     missing_all = {}
     for region in GRADE_REGIONS:
@@ -1952,6 +1953,8 @@ def enrich_v2_fields(json_tab1, json_tab2, master_df, sales_files, excluded_code
             for c, q in totals.items():
                 if c not in excluded_codes and q:
                     region_qty[region][c] = region_qty[region].get(c, 0) + q
+                    mo = month_out.setdefault(c, {})
+                    mo[ym] = mo.get(ym, 0) + q
         sources[region] = src
 
     # 마스터 미등록이지만 US/UK/EU 재고가 있는 코드 → 개별코드·통합제품명 양쪽에 자기 코드 이름의 행으로 추가
@@ -2178,6 +2181,73 @@ def enrich_v2_fields(json_tab1, json_tab2, master_df, sales_files, excluded_code
         "extra_warehouses": extra_wh,
         "universe_tab1": uni1,
         "universe_tab2": uni2,
+        "slow": build_slow_stock_meta(months, month_out, code2group, json_tab1),
+    }
+
+
+# ──────────────────────────────────────────
+# 부진 재고 (2026-11-30)
+#  - 유통기한 있는 재고: 잔여 유통기한 12~18개월 / 6~12개월 미만 / 6개월 미만 (일반 재고 파일 Lot별 '잔여 유효기간 (일)')
+#  - 유통기한 없는 재고: 월평균 출고 = (1개월 총량 + 2개월 총량÷2 + 3개월 총량÷3) ÷ 3 → 소진 예상 개월
+#    12 초과~18 = 경고 / 18 초과(출고 없음 포함) = 심각, 12개월 이하는 부진 아님. 판정은 통합 제품명 단위(코드 전환 대응), 화면에서 계산.
+# ──────────────────────────────────────────
+DAYS_PER_MONTH = 30.4375
+
+
+def parse_expiry_lots(file_gen=None):
+    """일반 재고 파일에서 잔여 유효기간이 있는 Lot을 코드별 [12~18개월, 6~12개월 미만, 6개월 미만, 18개월 초과] 수량으로 집계.
+    FBT·FBA 파일은 유통기한 열이 비어 있어 대상 아님 (2026-11-30 기준)."""
+    file_gen = file_gen or find_latest_inventory_file("일반_전체재고_")
+    if not file_gen or not os.path.exists(file_gen):
+        return {}, None
+    try:
+        df = read_first_matching_sheet(file_gen, ['창고', '가용 재고 (개)'])
+        sku_col = find_sku_col(df)
+    except Exception as e:
+        print(f"   > ⚠️ 유통기한 파싱 실패: {e}")
+        return {}, None
+    if '잔여 유효기간 (일)' not in df.columns:
+        print("   > ⚠️ 일반 재고 파일에 '잔여 유효기간 (일)' 열이 없어 유통기한 기준 부진재고를 건너뜀")
+        return {}, file_gen
+    out = {}
+    for _, row in df.iterrows():
+        code_str = str(row[sku_col]).strip().upper()
+        if not code_str or code_str == 'NAN':
+            continue
+        qty = parse_int(row['가용 재고 (개)'])
+        days = pd.to_numeric(row['잔여 유효기간 (일)'], errors='coerce')
+        if qty <= 0 or pd.isna(days):
+            continue
+        m = float(days) / DAYS_PER_MONTH
+        idx = 3 if m > 18 else (0 if m >= 12 else (1 if m >= 6 else 2))
+        for c in ([x.strip() for x in code_str.split(',')] if ',' in code_str else [code_str]):
+            if c:
+                acc = out.setdefault(c, [0, 0, 0, 0])
+                acc[idx] += qty
+    return out, file_gen
+
+
+def build_slow_stock_meta(months, month_out, code2group, json_tab1):
+    """화면(재고자산액 탭)이 부진재고를 계산할 재료: 월별 출고(코드·그룹), 유통기한 버킷, 기간."""
+    ms = sorted(months)                     # 오래된 달 → 최근 달
+    keys = [f"{y}-{m:02d}" for y, m in ms]
+    out_code = {c: [int(d.get(ym, 0)) for ym in ms] for c, d in month_out.items() if any(d.values())}
+    out_group = {}
+    for c, vec in out_code.items():
+        g = code2group.get(c, c)
+        acc = out_group.setdefault(g, [0] * len(ms))
+        for i, q in enumerate(vec):
+            acc[i] += q
+    exp, exp_file = parse_expiry_lots()
+    shown = {str(r['code']).strip().upper() for r in json_tab1}
+    print(f"   > 부진재고: 출고 {keys[0]}~{keys[-1]} · 유통기한 Lot 있는 코드 {len(exp)}개"
+          f" (재고 {sum(sum(v[:3]) + v[3] for v in exp.values()):,}개, 18개월 이하 {sum(sum(v[:3]) for v in exp.values()):,}개)")
+    return {
+        "months": keys,
+        "out_code": {c: v for c, v in out_code.items() if c in shown},
+        "out_group": out_group,
+        "expiry": {c: v for c, v in exp.items() if c in shown},
+        "expiry_file": os.path.basename(exp_file) if exp_file else None,
     }
 
 
@@ -2730,6 +2800,10 @@ def run_dashboard_generator():
             grade_meta['past'] = attach_past_weeks(json_tab1_v2, json_tab2_v2, master_df, region_daily)
         except Exception as e:
             print(f"   > ⚠️ 지난 실적 계산 실패(빌드에는 영향 없음): {e}")
+        # 재고자산액(리뉴얼, 2026-11-30): 개별 코드 → 원가(vat+). 화면이 권역별 보관·이동중 수량 × 원가로 금액 계산
+        grade_meta['unit_cost'] = {r['code']: int(product_cost.get(str(r['code']).strip().upper(), 0) or 0)
+                                   for r in json_tab1_v2
+                                   if product_cost.get(str(r['code']).strip().upper(), 0)}
 
     # 플레이스홀더 → 주입값. 기존(template.html)·리뉴얼(template_v2.html)이 같은 데이터를 쓴다.
     # (템플릿에 없는 플레이스홀더는 replace가 아무 일도 안 하므로 기존 대시보드엔 영향 없음)

@@ -227,6 +227,26 @@
 
         .footer-credit { text-align: right; font-size: 11.5px; color: #94a3b8; margin-top: 24px; padding-top: 14px; border-top: 1px solid var(--border-color); letter-spacing: 0.02em; }
         .footer-credit span { font-weight: 600; color: #64748b; }
+        /* 재고자산액 */
+        .kpi-card.value { background: #f0fdf4; border-color: #86efac; }
+        .kpi-label.value { color: #166534; } .kpi-value.value { color: #15803d; } .kpi-sub.value { color: #16a34a; }
+        .val-summary { width: 100%; border-collapse: collapse; font-size: 13px; margin-bottom: 6px; }
+        .val-summary th, .val-summary td { padding: 7px 10px; border-bottom: 1px solid #e2e8f0; text-align: right; white-space: nowrap; }
+        .val-summary th { background: #f1f5f9; color: #334155; font-weight: 700; }
+        .val-summary td:first-child, .val-summary th:first-child { text-align: left; }
+        .val-summary tr.val-total td { font-weight: 800; background: #f0fdf4; color: #166534; }
+        .val-view-btn { padding: 6px 14px; border: 1px solid #cbd5e1; background: #fff; border-radius: 999px; font-size: 12.5px; font-weight: 600; color: #475569; cursor: pointer; }
+        .val-view-btn.on { background: #166534; border-color: #166534; color: #fff; }
+        #scmTable4 td.num, #scmTable4 th.num { text-align: right; }
+        #scmTable4 td.val-strong { font-weight: 800; color: #166534; }
+        .kpi-card.slow { background: #fff7ed; border-color: #fdba74; }
+        .kpi-label.slow { color: #9a3412; } .kpi-value.slow { color: #c2410c; } .kpi-sub.slow { color: #ea580c; }
+        .slow-badge { display: inline-block; padding: 2px 7px; border-radius: 4px; font-size: 11px; font-weight: 700; white-space: nowrap; }
+        .slow-t1 { background: #fef9c3; color: #854d0e; }
+        .slow-t2 { background: #ffedd5; color: #c2410c; }
+        .slow-t3 { background: #fee2e2; color: #b91c1c; }
+        .val-summary tr.slow-total td { font-weight: 800; background: #fff7ed; color: #9a3412; }
+        #scmTable4 td.slow-val { font-weight: 800; color: #c2410c; }
     </style>
 </head>
 <body>
@@ -297,6 +317,21 @@
                 <span id="kpi-swing-sub">직전월 대비 ±30%</span>
             </div>
         </div>
+        <div class="kpi-card value" style="cursor:pointer;" onclick="openValueTab()" title="원가(vat+) × 항공·해상 이동중 수량 · 클릭하면 재고자산액 탭으로 이동">
+            <div class="kpi-label value">🚢 이동중 재고자산액</div>
+            <div class="kpi-value value" id="kpi-transit-value">—</div>
+            <div class="kpi-sub value" id="kpi-transit-value-sub">계산 중...</div>
+        </div>
+        <div class="kpi-card value" style="cursor:pointer;" onclick="openValueTab()" title="원가(vat+) × 권역별 창고 보관 수량 · 클릭하면 재고자산액 탭으로 이동">
+            <div class="kpi-label value">🏬 보관 재고자산액</div>
+            <div class="kpi-value value" id="kpi-stock-value">—</div>
+            <div class="kpi-sub value" id="kpi-stock-value-sub">계산 중...</div>
+        </div>
+        <div class="kpi-card slow" style="cursor:pointer;" onclick="openValueTab(true)" title="잔여 유통기한 18개월 이하 + (유통기한 없는 재고) 소진 예상 12개월 초과 · 클릭하면 부진 재고만 보기">
+            <div class="kpi-label slow">🐢 부진 재고자산액</div>
+            <div class="kpi-value slow" id="kpi-slow-value">—</div>
+            <div class="kpi-sub slow" id="kpi-slow-value-sub">계산 중...</div>
+        </div>
     </div>
     <div class="kpi-card neutral" id="kpi-card-grade" style="margin-bottom:10px;">
         <div class="kpi-label">🏷️ 층별화 등급 분포 <span id="kpi-grade-period" style="font-weight:400;color:#64748b;"></span></div>
@@ -315,6 +350,7 @@
     <button class="tab-btn active" onclick="switchTab('tab1', this)">📦 개별 코드 보기</button>
     <button class="tab-btn"        onclick="switchTab('tab2', this)">🗂️ 통합 제품명 보기</button>
     <button class="tab-btn"        onclick="switchTab('tab3', this)">📦 부킹 관리</button>
+    <button class="tab-btn" id="tab-btn-4" onclick="switchTab('tab4', this)">💰 재고자산액</button>
 </div>
 
 <div id="tab1" class="tab-panel active">
@@ -419,6 +455,35 @@
     </div>
 </div>
 
+<div id="tab4" class="tab-panel">
+    <div style="padding:14px 4px 4px;">
+        <div style="font-size:13px; font-weight:700; color:#334155; margin-bottom:8px;">💰 권역별 재고자산액 <span style="font-weight:400; color:#64748b; font-size:12px;">(원가(vat+) × 수량 · 위쪽 권역 선택을 따름)</span></div>
+        <table class="val-summary" id="val-summary"></table>
+        <div id="val-warning" style="font-size:12px; color:#b45309; padding:4px 0;"></div>
+        <div style="font-size:13px; font-weight:700; color:#9a3412; margin:14px 0 8px;">🐢 부진 재고자산액 <span style="font-weight:400; color:#64748b; font-size:12px;">(전 권역 보관 재고 기준 · 권역 선택과 무관)</span></div>
+        <table class="val-summary" id="slow-summary"></table>
+        <div id="slow-note" style="font-size:11.5px; color:#64748b; padding:4px 0; line-height:1.6;"></div>
+    </div>
+    <div class="toolbar">
+        <div style="display:flex; gap:6px; align-items:center;">
+            <button class="val-view-btn on" id="val-view-code" onclick="setValueView('code')">개별 코드</button>
+            <button class="val-view-btn" id="val-view-group" onclick="setValueView('group')">통합 제품명</button>
+            <button class="val-view-btn" id="val-slow-only" onclick="toggleSlowOnly()" style="margin-left:8px;">🐢 부진 재고만</button>
+        </div>
+        <div class="search-box">
+            <input type="text" id="searchInput4" onkeyup="renderValueTable()" placeholder="품목코드, 제품명 검색...">
+        </div>
+        <button class="export-btn" onclick="exportTab('4')">📥 엑셀 다운로드</button>
+    </div>
+    <div class="table-container">
+        <table id="scmTable4">
+            <thead id="thead4"></thead>
+            <tbody id="tbody4"></tbody>
+            <tfoot id="tfoot4"></tfoot>
+        </table>
+    </div>
+</div>
+
 <!-- 모달 -->
 <div class="modal-backdrop" id="waterfall-modal" onclick="closeModalOnBg(event)">
     <div class="modal" onclick="event.stopPropagation()">
@@ -476,6 +541,288 @@
     const dailySalesData = __DAILY_SALES_FROM_PYTHON__;
     const snapshotHistory = __SNAPSHOT_HISTORY_FROM_PYTHON__;
     const gradeMeta = __GRADE_META_FROM_PYTHON__;  // 리뉴얼: 층별화 기간·등급 분포
+
+    /* ══════════ 재고자산액 (2026-11-30) ══════════
+       금액 = 수량 × 원가(vat+, 입고 스케줄_상세 E열). 개별 코드(rawData) 기준으로 계산하고,
+       통합 제품명은 코드별 금액을 합산 — 그룹 안 코드마다 원가가 달라도 정확함. */
+    const UNIT_COST = (gradeMeta && gradeMeta.unit_cost) || {};
+    const TRANSIT_REGIONS = ['us', 'uk', 'eu', 'jp'];
+    let valueView = 'code';
+    function costOf(row) { return UNIT_COST[row.code] || 0; }
+    function valueRegions(all) {   // 재고 데이터가 있는 권역 (all=false면 위쪽 권역 선택만)
+        return (all ? V2_REGIONS : selRegionObjs()).filter(r => regionHasStock(r));
+    }
+    function rowValues(row, regs) {
+        const c = costOf(row);
+        const out = { cost: c, stockQty: 0, stockVal: 0, airQty: 0, seaQty: 0, transitVal: 0, byRegion: {} };
+        regs.forEach(r => {
+            const q = Number(row[`${r.key}_stock`]) || 0;
+            const a = TRANSIT_REGIONS.includes(r.key) ? (Number(row[`${r.key}_air`]) || 0) : 0;
+            const s = TRANSIT_REGIONS.includes(r.key) ? (Number(row[`${r.key}_sea`]) || 0) : 0;
+            out.byRegion[r.key] = { stockQty: q, stockVal: q * c, airQty: a, seaQty: s, airVal: a * c, seaVal: s * c };
+            out.stockQty += q; out.stockVal += q * c;
+            out.airQty += a; out.seaQty += s; out.transitVal += (a + s) * c;
+        });
+        return out;
+    }
+    function fmtEokShort(won) { return won >= 1e8 ? formatEok(won) : Math.round(won / 1e4).toLocaleString() + '만원'; }
+    function missingCostRows(regs) {
+        return rawData.filter(r => !costOf(r) && regs.some(g => (Number(r[`${g.key}_stock`]) || 0)
+            + (TRANSIT_REGIONS.includes(g.key) ? (Number(r[`${g.key}_air`]) || 0) + (Number(r[`${g.key}_sea`]) || 0) : 0) > 0));
+    }
+
+    function renderValueKPI() {
+        const regs = valueRegions(true);
+        const tr = { us: 0, uk: 0, eu: 0, jp: 0 }, st = {};
+        let air = 0, sea = 0;
+        rawData.forEach(row => {
+            const v = rowValues(row, regs);
+            TRANSIT_REGIONS.forEach(k => { const b = v.byRegion[k]; if (b) { tr[k] += b.airVal + b.seaVal; air += b.airVal; sea += b.seaVal; } });
+            regs.forEach(r => { st[r.key] = (st[r.key] || 0) + v.byRegion[r.key].stockVal; });
+        });
+        const tTotal = air + sea, sTotal = Object.values(st).reduce((a, b) => a + b, 0);
+        document.getElementById('kpi-transit-value').innerHTML = formatEok(tTotal);
+        document.getElementById('kpi-transit-value-sub').textContent =
+            `항공 ${fmtEokShort(air)} · 해상 ${fmtEokShort(sea)} | ` + ['us', 'uk', 'eu'].map(k => `${k.toUpperCase()} ${fmtEokShort(tr[k])}`).join(' · ');
+        document.getElementById('kpi-stock-value').innerHTML = formatEok(sTotal);
+        const top = regs.map(r => [r, st[r.key] || 0]).filter(x => x[1] > 0).sort((a, b) => b[1] - a[1]);
+        const miss = missingCostRows(regs).length;
+        document.getElementById('kpi-stock-value-sub').textContent =
+            top.slice(0, 4).map(([r, v]) => `${regionCode(r)} ${fmtEokShort(v)}`).join(' · ') + (top.length > 4 ? ' 외' : '')
+            + (miss ? ` · ⚠️원가 없음 ${miss}개` : '');
+    }
+
+    function openValueTab(slow) {
+        if (slow && !slowOnly) toggleSlowOnly();
+        const btn = document.getElementById('tab-btn-4');
+        switchTab('tab4', btn);
+        btn.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+    function setValueView(v) {
+        valueView = v;
+        document.getElementById('val-view-code').classList.toggle('on', v === 'code');
+        document.getElementById('val-view-group').classList.toggle('on', v === 'group');
+        renderValueTable();
+    }
+    function renderValueTab() {
+        if (!document.getElementById('val-summary')) return;
+        renderValueSummary();
+        renderSlowSummary();
+        renderValueTable();
+    }
+
+    function renderValueSummary() {
+        const regs = valueRegions(false);
+        const sums = {};
+        regs.forEach(r => sums[r.key] = { stockQty: 0, stockVal: 0, airQty: 0, airVal: 0, seaQty: 0, seaVal: 0 });
+        rawData.forEach(row => {
+            const v = rowValues(row, regs);
+            regs.forEach(r => { const b = v.byRegion[r.key], s = sums[r.key];
+                s.stockQty += b.stockQty; s.stockVal += b.stockVal; s.airQty += b.airQty; s.airVal += b.airVal; s.seaQty += b.seaQty; s.seaVal += b.seaVal; });
+        });
+        const n = v => v.toLocaleString();
+        let h = `<tr><th>권역</th><th>보관 수량</th><th>보관 자산액</th><th>✈️ 항공 이동중</th><th>🚢 해상 이동중</th><th>이동중 자산액</th><th>합계 자산액</th></tr>`;
+        const T = { stockQty: 0, stockVal: 0, airQty: 0, airVal: 0, seaQty: 0, seaVal: 0 };
+        regs.forEach(r => {
+            const s = sums[r.key];
+            Object.keys(T).forEach(k => T[k] += s[k]);
+            const hasTr = TRANSIT_REGIONS.includes(r.key);
+            h += `<tr><td>${regionLabel(r)}</td><td>${n(s.stockQty)}</td><td>${formatEok(s.stockVal)}</td>
+                <td>${hasTr ? n(s.airQty) : '-'}</td><td>${hasTr ? n(s.seaQty) : '-'}</td>
+                <td>${hasTr ? formatEok(s.airVal + s.seaVal) : '-'}</td><td><strong>${formatEok(s.stockVal + s.airVal + s.seaVal)}</strong></td></tr>`;
+        });
+        h += `<tr class="val-total"><td>합계</td><td>${n(T.stockQty)}</td><td>${formatEok(T.stockVal)}</td><td>${n(T.airQty)}</td><td>${n(T.seaQty)}</td>
+            <td>${formatEok(T.airVal + T.seaVal)}</td><td>${formatEok(T.stockVal + T.airVal + T.seaVal)}</td></tr>`;
+        document.getElementById('val-summary').innerHTML = h;
+        const miss = missingCostRows(regs);
+        document.getElementById('val-warning').innerHTML = miss.length
+            ? `<span title="${miss.map(r => r.code).join(', ')}" style="cursor:help;">⚠️ 원가(입고 스케줄_상세)가 없는 코드 ${miss.length}개는 금액 0원으로 계산됨 (마우스를 올리면 코드 목록)</span>`
+            : '';
+    }
+
+    /* ── 부진 재고 (2026-11-30) ──
+       유통기한 있는 재고: 잔여 12~18개월(주의) / 6~12개월 미만(경고) / 6개월 미만(심각)
+       유통기한 없는 재고: 월평균 출고 = (1개월 + 2개월÷2 + 3개월÷3) ÷ 3 → 소진 예상 개월
+                         12개월 초과~18(경고) / 18 초과·출고 없음(심각) — 12개월 이하는 부진 아님 (2026-11-30 사용자 결정)
+       출고 판정은 통합 제품명 단위 (구코드→신코드 전환 시 구코드 재고가 '출고 없음'으로 잡히지 않게) */
+    const SLOW = (gradeMeta && gradeMeta.slow) || { months: [], out_code: {}, out_group: {}, expiry: {} };
+    const SLOW_TIER = ['', '주의', '경고', '심각'];
+    let slowOnly = false;
+    function monthAvgOut(v) {   // v = [오래된 달, …, 최근 달]
+        if (!v || !v.length) return { m1: 0, m2: 0, m3: 0, avg: 0 };
+        const L = v.length, m1 = v[L - 1], m2 = v[L - 1] + (v[L - 2] || 0), m3 = v.reduce((a, b) => a + b, 0);
+        return { m1, m2, m3, avg: (m1 + m2 / 2 + m3 / 3) / 3 };
+    }
+    function groupKeyOf(row) { const g = row['통합 제품명']; return g && g !== '미등록' ? g : row.code; }
+    function monthsTier(m) { return m > 18 ? 3 : m > 12 ? 2 : 0; }
+    function slowMonthsLabel(m) { return m === Infinity ? '출고 없음' : (m >= 100 ? '99+' : m.toFixed(1)) + '개월'; }
+    let _slowCache = null;
+    function computeSlow() {
+        if (_slowCache) return _slowCache;
+        const regs = valueRegions(true);
+        const perCode = {}, gStock = {};
+        rawData.forEach(row => {
+            const total = regs.reduce((a, r) => a + (Number(row[`${r.key}_stock`]) || 0), 0);
+            const e = SLOW.expiry[row.code] || [0, 0, 0, 0];
+            const expQty = Math.min(total, e[0] + e[1] + e[2] + e[3]);
+            const scale = (e[0] + e[1] + e[2] + e[3]) > 0 ? expQty / (e[0] + e[1] + e[2] + e[3]) : 0;
+            const noExp = Math.max(0, total - expQty);
+            const g = groupKeyOf(row);
+            gStock[g] = (gStock[g] || 0) + noExp;
+            perCode[row.code] = { row, g, total, noExp, exp: [e[0] * scale, e[1] * scale, e[2] * scale] };
+        });
+        const gMonths = {};
+        Object.keys(gStock).forEach(g => {
+            const a = monthAvgOut(SLOW.out_group[g]).avg;
+            gMonths[g] = gStock[g] <= 0 ? 0 : (a > 0 ? gStock[g] / a : Infinity);
+        });
+        const T = { e: [0, 0, 0, 0], eq: [0, 0, 0, 0], o: [0, 0, 0, 0], oq: [0, 0, 0, 0], noOut: 0 };
+        Object.values(perCode).forEach(p => {
+            const c = costOf(p.row);
+            p.months = gMonths[p.g];
+            p.tier = monthsTier(p.months);
+            p.expVal = p.exp.map(q => q * c);
+            p.outVal = p.tier ? p.noExp * c : 0;
+            p.slowVal = p.expVal[0] + p.expVal[1] + p.expVal[2] + p.outVal;
+            p.slowQty = p.exp[0] + p.exp[1] + p.exp[2] + (p.tier ? p.noExp : 0);
+            p.expTier = p.exp[2] > 0 ? 3 : p.exp[1] > 0 ? 2 : p.exp[0] > 0 ? 1 : 0;
+            [0, 1, 2].forEach(i => { T.e[i + 1] += p.expVal[i]; T.eq[i + 1] += p.exp[i]; });
+            if (p.tier) { T.o[p.tier] += p.outVal; T.oq[p.tier] += p.noExp; if (p.months === Infinity) T.noOut += p.outVal; }
+        });
+        _slowCache = { perCode, gMonths, T };
+        return _slowCache;
+    }
+    function slowBadges(p) {
+        const b = [];
+        if (p.expTier) b.push(`<span class="slow-badge slow-t${p.expTier}" title="잔여 유통기한 12~18개월 ${Math.round(p.exp[0]).toLocaleString()} · 6~12개월 ${Math.round(p.exp[1]).toLocaleString()} · 6개월 미만 ${Math.round(p.exp[2]).toLocaleString()}개">유통 ${SLOW_TIER[p.expTier]}</span>`);
+        if (p.tier) b.push(`<span class="slow-badge slow-t${p.tier}" title="통합 제품명 기준 소진 예상 ${slowMonthsLabel(p.months)}">출고 ${SLOW_TIER[p.tier]}</span>`);
+        return b.join(' ') || '-';
+    }
+    function renderValueKPI_slow() {
+        const { T } = computeSlow();
+        const eSum = T.e[1] + T.e[2] + T.e[3], oSum = T.o[1] + T.o[2] + T.o[3];
+        document.getElementById('kpi-slow-value').innerHTML = formatEok(eSum + oSum);
+        document.getElementById('kpi-slow-value-sub').textContent =
+            `유통기한 ${fmtEokShort(eSum)} · 출고 ${fmtEokShort(oSum)} | 심각 ${fmtEokShort(T.e[3] + T.o[3])}`;
+    }
+    function renderSlowSummary() {
+        const { T } = computeSlow();
+        const n = v => Math.round(v).toLocaleString();
+        const ms = SLOW.months || [];
+        const mon = k => parseInt(k.split('-')[1]) + '월';
+        const per = ms.length ? `1개월=${mon(ms[ms.length - 1])} · 2개월=${mon(ms[ms.length - 2] || ms[0])}~${mon(ms[ms.length - 1])} · 3개월=${mon(ms[0])}~${mon(ms[ms.length - 1])}` : '출고 데이터 없음';
+        const cell = (q, v) => `<td>${n(q)}</td><td>${formatEok(v)}</td>`;
+        document.getElementById('slow-summary').innerHTML = `
+            <tr><th>판정 기준</th><th colspan="2"><span class="slow-badge slow-t1">주의</span></th><th colspan="2"><span class="slow-badge slow-t2">경고</span></th><th colspan="2"><span class="slow-badge slow-t3">심각</span></th><th colspan="2">부진 합계</th></tr>
+            <tr><th></th><th>수량</th><th>자산액</th><th>수량</th><th>자산액</th><th>수량</th><th>자산액</th><th>수량</th><th>자산액</th></tr>
+            <tr><td>📅 유통기한 있는 재고 <span style="color:#64748b;font-size:11px;">(잔여 12~18 / 6~12 미만 / 6개월 미만)</span></td>
+                ${cell(T.eq[1], T.e[1])}${cell(T.eq[2], T.e[2])}${cell(T.eq[3], T.e[3])}${cell(T.eq[1] + T.eq[2] + T.eq[3], T.e[1] + T.e[2] + T.e[3])}</tr>
+            <tr><td>📦 유통기한 없는 재고 <span style="color:#64748b;font-size:11px;">(소진 12개월 이하는 제외 · 12~18 / 18개월 초과)</span></td>
+                <td>-</td><td>-</td>${cell(T.oq[2], T.o[2])}${cell(T.oq[3], T.o[3])}${cell(T.oq[1] + T.oq[2] + T.oq[3], T.o[1] + T.o[2] + T.o[3])}</tr>
+            <tr class="slow-total"><td>합계</td>
+                ${cell(T.eq[1] + T.oq[1], T.e[1] + T.o[1])}${cell(T.eq[2] + T.oq[2], T.e[2] + T.o[2])}${cell(T.eq[3] + T.oq[3], T.e[3] + T.o[3])}
+                ${cell(T.eq[1] + T.eq[2] + T.eq[3] + T.oq[1] + T.oq[2] + T.oq[3], T.e[1] + T.e[2] + T.e[3] + T.o[1] + T.o[2] + T.o[3])}</tr>`;
+        document.getElementById('slow-note').innerHTML =
+            `• 월평균 출고 = (1개월 총량 + 2개월 총량÷2 + 3개월 총량÷3) ÷ 3 · ${per} · 출고 = US/UK 수불부(총합−fake), EU/JP 판매 파일<br>` +
+            `• 소진 예상 개월 = 통합 제품명의 유통기한 없는 보관 재고 ÷ 월평균 출고 (구코드·신코드를 합쳐서 판단) · 심각 중 '출고 없음'(3개월 출고 0) ${formatEok(T.noOut)}<br>` +
+            `• 유통기한 = ${SLOW.expiry_file || '일반 재고 파일'}의 Lot별 '잔여 유효기간' (FBT·FBA·KCTC 재고는 유통기한 정보가 없어 출고 기준으로 판정)`;
+    }
+    function toggleSlowOnly() {
+        slowOnly = !slowOnly;
+        document.getElementById('val-slow-only').classList.toggle('on', slowOnly);
+        renderValueTable();
+    }
+
+    function renderValueTable() {
+        const regs = valueRegions(false);
+        const kw = (document.getElementById('searchInput4').value || '').trim().toLowerCase();
+        const grp = valueView === 'group';
+        let items;
+        if (grp) {
+            const nameOf = {};
+            groupedData.forEach(r => { nameOf[r['통합 제품명']] = r.name; });
+            const g = {};
+            rawData.forEach(row => {
+                const key = row['통합 제품명'] && row['통합 제품명'] !== '미등록' ? row['통합 제품명'] : row.code;
+                const v = rowValues(row, regs);
+                if (!g[key]) g[key] = { code: key, name: nameOf[key] || row.name, codes: [], stockQty: 0, stockVal: 0, airQty: 0, seaQty: 0, transitVal: 0, byRegion: {} };
+                const e = g[key];
+                e.codes.push(row.code);
+                e.stockQty += v.stockQty; e.stockVal += v.stockVal; e.airQty += v.airQty; e.seaQty += v.seaQty; e.transitVal += v.transitVal;
+                regs.forEach(r => e.byRegion[r.key] = (e.byRegion[r.key] || 0) + v.byRegion[r.key].stockVal);
+            });
+            items = Object.values(g);
+        } else {
+            items = rawData.map(row => {
+                const v = rowValues(row, regs);
+                const by = {}; regs.forEach(r => by[r.key] = v.byRegion[r.key].stockVal);
+                return { code: row.code, name: row.name, codes: [row.code], cost: v.cost, stockQty: v.stockQty, stockVal: v.stockVal,
+                         airQty: v.airQty, seaQty: v.seaQty, transitVal: v.transitVal, byRegion: by };
+            });
+        }
+        const SL = computeSlow();
+        items.forEach(e => {
+            const ps = e.codes.map(c => SL.perCode[c]).filter(Boolean);
+            e.slowVal = ps.reduce((a, p) => a + p.slowVal, 0);
+            e.slowQty = ps.reduce((a, p) => a + p.slowQty, 0);
+            e.expTier = Math.max(0, ...ps.map(p => p.expTier));
+            e.tier = Math.max(0, ...ps.map(p => p.tier));
+            e.exp = [0, 1, 2].map(i => ps.reduce((a, p) => a + p.exp[i], 0));
+            const gk = grp ? e.code : (ps[0] ? ps[0].g : e.code);
+            e.months = grp ? (SL.gMonths[gk] !== undefined ? SL.gMonths[gk] : 0) : (ps[0] ? ps[0].months : 0);
+            e.out = monthAvgOut(grp ? SLOW.out_group[e.code] : SLOW.out_code[e.code]);
+            e.ownMonths = (() => {   // 개별 코드 자신의 소진 개월 (참고)
+                const noExp = ps.reduce((a, p) => a + p.noExp, 0);
+                return noExp <= 0 ? 0 : (e.out.avg > 0 ? noExp / e.out.avg : Infinity);
+            })();
+        });
+        items = items.filter(e => e.stockQty + e.airQty + e.seaQty > 0);
+        if (slowOnly) items = items.filter(e => e.slowVal > 0 || e.slowQty > 0);
+        if (kw) items = items.filter(e => (e.code + ' ' + e.name + ' ' + e.codes.join(' ')).toLowerCase().includes(kw));
+        if (slowOnly) items.sort((a, b) => b.slowVal - a.slowVal);
+        else items.sort((a, b) => (b.stockVal + b.transitVal) - (a.stockVal + a.transitVal));
+
+        const n = v => v.toLocaleString();
+        document.getElementById('thead4').innerHTML = `<tr>
+            <th>${grp ? '통합 제품명' : '품목코드'}</th><th>제품명</th><th class="num">${grp ? '포함 코드' : '원가(vat+)'}</th>
+            ${regs.map(r => `<th class="num" title="${regionLabel(r)} 보관 재고 × 원가">${regionCode(r)}<br>보관 자산액</th>`).join('')}
+            <th class="num">보관 수량</th><th class="num">보관 자산액</th>
+            <th class="num">이동중 수량<br><span style="font-weight:400;font-size:10.5px;">(항공+해상)</span></th><th class="num">이동중 자산액</th>
+            <th class="num">합계 자산액</th>
+            <th class="num" title="${(SLOW.months || []).slice(-1).join('')} 출고 (US/UK 수불부, EU/JP 판매 파일)">1개월<br>출고 총량</th>
+            <th class="num" title="${(SLOW.months || []).slice(-2).join(' ~ ')} 출고">2개월<br>출고 총량</th>
+            <th class="num" title="${(SLOW.months || []).join(' ~ ')} 출고">3개월<br>출고 총량</th>
+            <th class="num" title="(1개월 + 2개월÷2 + 3개월÷3) ÷ 3">월평균<br>출고량</th>
+            <th class="num" title="${grp ? '유통기한 없는 보관 재고 ÷ 월평균 출고' : '통합 제품명 기준 (구코드·신코드 합산) — 마우스를 올리면 이 코드만의 값'}">소진 예상<br>개월</th>
+            <th>부진 구분</th><th class="num">부진 수량</th><th class="num">부진 자산액</th></tr>`;
+        const T = { stockQty: 0, stockVal: 0, trQty: 0, transitVal: 0, by: {}, slowQty: 0, slowVal: 0 };
+        document.getElementById('tbody4').innerHTML = items.map(e => {
+            T.stockQty += e.stockQty; T.stockVal += e.stockVal; T.trQty += e.airQty + e.seaQty; T.transitVal += e.transitVal;
+            T.slowQty += e.slowQty || 0; T.slowVal += e.slowVal || 0;
+            regs.forEach(r => T.by[r.key] = (T.by[r.key] || 0) + (e.byRegion[r.key] || 0));
+            const costCell = grp ? `<td class="num" title="${e.codes.join(', ')}">${e.codes.length}개</td>`
+                : `<td class="num"${e.cost ? '' : ' style="color:#b45309;" title="원가 없음 — 금액 0원으로 계산"'}>${e.cost ? n(e.cost) : '⚠️ 없음'}</td>`;
+            return `<tr><td>${e.code}</td><td style="text-align:left;">${e.name}</td>${costCell}
+                ${regs.map(r => `<td class="num">${e.byRegion[r.key] ? n(e.byRegion[r.key]) : '-'}</td>`).join('')}
+                <td class="num">${n(e.stockQty)}</td><td class="num">${n(e.stockVal)}</td>
+                <td class="num" title="항공 ${n(e.airQty)} · 해상 ${n(e.seaQty)}">${n(e.airQty + e.seaQty)}</td><td class="num">${n(e.transitVal)}</td>
+                <td class="num val-strong">${n(e.stockVal + e.transitVal)}</td>
+                <td class="num">${n(e.out.m1)}</td><td class="num">${n(e.out.m2)}</td><td class="num">${n(e.out.m3)}</td>
+                <td class="num">${n(Math.round(e.out.avg))}</td>
+                <td class="num"${grp ? '' : ` title="이 코드만: ${slowMonthsLabel(e.ownMonths)}"`}>${e.months > 0 ? slowMonthsLabel(e.months) : '-'}</td>
+                <td>${e.expTier || e.tier ? [e.expTier ? `<span class="slow-badge slow-t${e.expTier}" title="잔여 유통기한 12~18개월 ${n(Math.round(e.exp[0]))} · 6~12개월 ${n(Math.round(e.exp[1]))} · 6개월 미만 ${n(Math.round(e.exp[2]))}개">유통 ${SLOW_TIER[e.expTier]}</span>` : '',
+                    e.tier ? `<span class="slow-badge slow-t${e.tier}">출고 ${SLOW_TIER[e.tier]}</span>` : ''].join(' ') : '-'}</td>
+                <td class="num">${e.slowQty ? n(Math.round(e.slowQty)) : '-'}</td>
+                <td class="num slow-val">${e.slowVal ? n(Math.round(e.slowVal)) : '-'}</td></tr>`;
+        }).join('');
+        document.getElementById('tfoot4').innerHTML = `<tr class="table-footer-row">
+            <td colspan="3" style="text-align:left;padding-left:15px;">합계 (${items.length}개${kw ? ', 검색 결과' : ''})</td>
+            ${regs.map(r => `<td class="num">${formatEok(T.by[r.key] || 0)}</td>`).join('')}
+            <td class="num">${n(T.stockQty)}</td><td class="num">${formatEok(T.stockVal)}</td>
+            <td class="num">${n(T.trQty)}</td><td class="num">${formatEok(T.transitVal)}</td>
+            <td class="num">${formatEok(T.stockVal + T.transitVal)}</td>
+            <td colspan="6"></td><td class="num">${n(Math.round(T.slowQty))}</td><td class="num">${formatEok(T.slowVal)}</td></tr>`;
+    }
 
     /* ══════════ 포캐스팅 급변동 ══════════
        직전월 대비 해당 월 판매예정(US+UK+EU 합계)이 ±30% 이상 변한 SKU를 찾는다.
@@ -1041,6 +1388,7 @@
     }
 
     function refreshRegionView() {
+        renderValueTab();
         recomputeGrades();
         renderRegionBar();
         renderMainHead('1');
@@ -2015,6 +2363,8 @@ const items = [...entry.items].sort((a,b) => {
         initCompareDropdown();
         refreshRegionView();    // 권역 선택 반영: 등급 재계산 + 헤더/행/합계 렌더
         renderBookingTable();
+        renderValueKPI();
+        renderValueKPI_slow();
     };
 
     document.addEventListener('keydown', function(e) {
@@ -2100,6 +2450,13 @@ const items = [...entry.items].sort((a,b) => {
     function exportTab(tabIdx) {
         _ensureXLSX(() => {
             const asof = _exportAsof();
+            if (tabIdx === '4') {
+                const ws = XLSX.utils.table_to_sheet(document.getElementById('scmTable4'), { display: true });
+                const wb = XLSX.utils.book_new();
+                XLSX.utils.book_append_sheet(wb, ws, '재고자산액');
+                XLSX.writeFile(wb, `재고자산액_${valueView === 'group' ? '통합제품명' : '개별코드'}_${asof}.xlsx`);
+                return;
+            }
             if (tabIdx === '3') {
                 const ws = XLSX.utils.table_to_sheet(document.getElementById('scmTable3'), { display: true });
                 const wb = XLSX.utils.book_new();
