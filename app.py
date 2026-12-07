@@ -2197,7 +2197,7 @@ def enrich_v2_fields(json_tab1, json_tab2, master_df, sales_files, excluded_code
 # 부진 재고 (2026-11-30, 유통기한 연결 2026-12-07)
 #  - 출고 기준(전 보관 재고): 월평균 출고 = (1개월 총량 + 2개월 총량÷2 + 3개월 총량÷3) ÷ 3 → 소진 예상 개월
 #    12 초과~18 = 경고 / 18 초과(출고 없음 포함) = 심각. 판정은 통합 제품명 단위(코드 전환 대응), 화면에서 계산.
-#  - 유통기한 기준(재고상세_LOT_*.xlsx에 잔여 유효기간이 있는 재고): 18~24개월 주의 / 12~18개월 경고 / 12개월 이하 심각.
+#  - 유통기한 기준(재고상세_LOT_*.xlsx에 잔여 유효기간이 있는 재고): 18개월 초과~24 주의 / 13~18개월(12 초과~18 이하) 경고 / 12개월 이하 심각.
 #    유통기한 짧은 Lot부터 월평균 출고로 소진시켜 기한 안에 못 파는 수량만 부진. 유통기한이 있는 재고는 유통기한 기준만,
 #    유통기한 정보가 없는 재고만 출고 기준 (2026-12-07 사용자 결정).
 # ──────────────────────────────────────────
@@ -2216,9 +2216,9 @@ def find_latest_lot_file():
 
 
 def expiry_bucket(days):
-    """잔여 유효기간(일) → 버킷 [0: 18~24개월 주의, 1: 12~18개월 경고, 2: 12개월 이하(만료 포함) 심각, 3: 24개월 초과]"""
+    """잔여 유효기간(일) → 버킷 [0: 18개월 초과~24 주의, 1: 13~18개월 경고, 2: 12개월 이하(만료 포함) 심각, 3: 24개월 초과]"""
     m = float(days) / DAYS_PER_MONTH
-    return 3 if m > 24 else (0 if m >= 18 else (1 if m > 12 else 2))
+    return 3 if m > 24 else (0 if m > 18 else (1 if m > 12 else 2))
 
 
 def parse_expiry_lots(file_path=None):
@@ -2280,7 +2280,7 @@ def parse_expiry_lots(file_path=None):
     out = {c: {r: [[k[0], q, k[1], k[2], k[3]] for k, q in sorted(lots.items())] for r, lots in rs.items()} for c, rs in out.items()}
     noexp = {c: sorted(([w, q] for w, q in d.items()), key=lambda x: -x[1]) for c, d in noexp.items()}
     print(f"   > 유통기한(LOT): {os.path.basename(file_path)} · {len(out)}개 코드 · 유통기한 있는 가용재고 {sum(tot):,}개 "
-          f"(18~24개월 {tot[0]:,} / 12~18개월 {tot[1]:,} / 12개월 이하 {tot[2]:,})")
+          f"(18개월 초과~24 {tot[0]:,} / 13~18개월 {tot[1]:,} / 12개월 이하 {tot[2]:,})")
     return out, os.path.basename(file_path), by_region, noexp
 
 
