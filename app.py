@@ -2190,30 +2190,51 @@ def enrich_v2_fields(json_tab1, json_tab2, master_df, sales_files, excluded_code
 
 
 # ──────────────────────────────────────────
-# 부진 재고 (2026-11-30)
-#  - (유통기한 기준은 2026-11-30 대시보드에서 제외 — parse_expiry_lots는 보관만)
-#  - 모든 보관 재고: 월평균 출고 = (1개월 총량 + 2개월 총량÷2 + 3개월 총량÷3) ÷ 3 → 소진 예상 개월
-#    12 초과~18 = 경고 / 18 초과(출고 없음 포함) = 심각, 12개월 이하는 부진 아님. 판정은 통합 제품명 단위(코드 전환 대응), 화면에서 계산.
+# 부진 재고 (2026-11-30, 유통기한 연결 2026-12-07)
+#  - 출고 기준(전 보관 재고): 월평균 출고 = (1개월 총량 + 2개월 총량÷2 + 3개월 총량÷3) ÷ 3 → 소진 예상 개월
+#    12 초과~18 = 경고 / 18 초과(출고 없음 포함) = 심각. 판정은 통합 제품명 단위(코드 전환 대응), 화면에서 계산.
+#  - 유통기한 기준(재고상세_LOT_*.xlsx에 잔여 유효기간이 있는 재고): 12~18개월 주의 / 6~12개월 경고 / 6개월 미만 심각.
+#    유통기한이 있는 재고는 두 기준 중 더 심한 쪽 (2026-12-07 사용자 결정).
 # ──────────────────────────────────────────
 DAYS_PER_MONTH = 30.4375
 
 
-def parse_expiry_lots(file_gen=None):
-    """일반 재고 파일에서 잔여 유효기간이 있는 Lot을 코드별 [12~18개월, 6~12개월 미만, 6개월 미만, 18개월 초과] 수량으로 집계.
-    FBT·FBA 파일은 유통기한 열이 비어 있어 대상 아님 (2026-11-30 기준)."""
-    file_gen = file_gen or find_latest_inventory_file("일반_전체재고_")
-    if not file_gen or not os.path.exists(file_gen):
-        return {}, None
+def find_latest_lot_file():
+    """SCM 폴더의 '재고상세_LOT_YYYYMMDD*.xlsx' 중 파일명 날짜가 가장 최근인 것(같으면 mtime 최신). 엑셀 임시파일(~$) 제외."""
+    cands = []
+    for f in glob.glob("재고상세_LOT*.xlsx"):
+        if os.path.basename(f).startswith('~$'):
+            continue
+        m = re.search(r'(20\d{6})', os.path.basename(f))
+        cands.append((m.group(1) if m else '', os.path.getmtime(f), f))
+    return max(cands)[2] if cands else None
+
+
+def expiry_bucket(days):
+    """잔여 유효기간(일) → 버킷 [0: 12~18개월 주의, 1: 6~12개월 경고, 2: 6개월 미만(만료 포함) 심각, 3: 18개월 초과]"""
+    m = float(days) / DAYS_PER_MONTH
+    return 3 if m > 18 else (0 if m >= 12 else (1 if m >= 6 else 2))
+
+
+def parse_expiry_lots(file_path=None):
+    """재고상세_LOT 파일에서 잔여 유효기간이 있는 Lot의 가용 재고를 코드·권역별로 집계.
+    반환: ({품목코드: {권역: [[잔여일, 수량], ...] (잔여일 오름차순)}}, 파일명, {권역: 유통기한 있는 수량})
+    화면이 월평균 출고로 유통기한 짧은 Lot부터 소진시켜, 기한 안에 못 파는 수량만 부진으로 잡음 (2026-12-07)
+    권역은 대시보드 재고와 같은 창고 매칭(assign_region → assign_extra_region)."""
+    file_path = file_path or find_latest_lot_file()
+    if not file_path or not os.path.exists(file_path):
+        print("   > ℹ️ 재고상세_LOT 파일 없음 — 부진 재고는 출고 기준으로만 판정")
+        return {}, None, {}
     try:
-        df = read_first_matching_sheet(file_gen, ['창고', '가용 재고 (개)'])
+        df = read_first_matching_sheet(file_path, ['창고', '가용 재고 (개)', '잔여 유효기간 (일)'])
         sku_col = find_sku_col(df)
     except Exception as e:
-        print(f"   > ⚠️ 유통기한 파싱 실패: {e}")
-        return {}, None
+        print(f"   > ⚠️ 유통기한(LOT) 파일 파싱 실패: {e} — 출고 기준으로만 판정")
+        return {}, None, {}
     if '잔여 유효기간 (일)' not in df.columns:
-        print("   > ⚠️ 일반 재고 파일에 '잔여 유효기간 (일)' 열이 없어 유통기한 기준 부진재고를 건너뜀")
-        return {}, file_gen
-    out = {}
+        print(f"   > ⚠️ {os.path.basename(file_path)}에 '잔여 유효기간 (일)' 열이 없어 유통기한 기준을 건너뜀")
+        return {}, None, {}
+    out, by_region, tot = {}, {}, [0, 0, 0, 0]
     for _, row in df.iterrows():
         code_str = str(row[sku_col]).strip().upper()
         if not code_str or code_str == 'NAN':
@@ -2222,13 +2243,23 @@ def parse_expiry_lots(file_gen=None):
         days = pd.to_numeric(row['잔여 유효기간 (일)'], errors='coerce')
         if qty <= 0 or pd.isna(days):
             continue
-        m = float(days) / DAYS_PER_MONTH
-        idx = 3 if m > 18 else (0 if m >= 12 else (1 if m >= 6 else 2))
+        wh = row['창고']
+        region = assign_region(wh)
+        if region == '기타':
+            region = assign_extra_region(wh)
+        if not region:
+            continue
+        days = int(days)
+        tot[expiry_bucket(days)] += qty
+        by_region[region] = by_region.get(region, 0) + qty
         for c in ([x.strip() for x in code_str.split(',')] if ',' in code_str else [code_str]):
             if c:
-                acc = out.setdefault(c, [0, 0, 0, 0])
-                acc[idx] += qty
-    return out, file_gen
+                acc = out.setdefault(c, {}).setdefault(region, {})
+                acc[days] = acc.get(days, 0) + qty
+    out = {c: {r: [[d, q] for d, q in sorted(lots.items())] for r, lots in rs.items()} for c, rs in out.items()}
+    print(f"   > 유통기한(LOT): {os.path.basename(file_path)} · {len(out)}개 코드 · 유통기한 있는 가용재고 {sum(tot):,}개 "
+          f"(12~18개월 {tot[0]:,} / 6~12개월 {tot[1]:,} / 6개월 미만 {tot[2]:,})")
+    return out, os.path.basename(file_path), by_region
 
 
 def build_slow_stock_meta(months, month_out, code2group, json_tab1):
@@ -2242,14 +2273,16 @@ def build_slow_stock_meta(months, month_out, code2group, json_tab1):
         acc = out_group.setdefault(g, [0] * len(ms))
         for i, q in enumerate(vec):
             acc[i] += q
-    # 유통기한 기준은 대시보드에서 제외 (2026-11-30 사용자 요청 — 유통기한이 기록된 재고가 일부 창고뿐).
-    # parse_expiry_lots()는 나중에 다시 쓸 수 있게 남겨 둠.
     shown = {str(r['code']).strip().upper() for r in json_tab1}
     print(f"   > 부진재고: 출고 {keys[0]}~{keys[-1]} 기준 (소진 예상 12개월 초과 = 부진)")
+    exp, exp_file, exp_region = parse_expiry_lots()
     return {
         "months": keys,
         "out_code": {c: v for c, v in out_code.items() if c in shown},
         "out_group": out_group,
+        "expiry": exp,                 # 코드 → 권역 → [[잔여 유효기간(일), 수량], ...] (2026-12-07)
+        "expiry_file": exp_file,
+        "expiry_regions": exp_region,
     }
 
 
