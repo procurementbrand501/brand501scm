@@ -241,6 +241,20 @@
         #scmTable4 td.val-strong { font-weight: 800; color: #166534; }
         .kpi-card.slow { background: #fff7ed; border-color: #fdba74; }
         .kpi-label.slow { color: #9a3412; } .kpi-value.slow { color: #c2410c; } .kpi-sub.slow { color: #ea580c; }
+        tr.val-row { cursor: pointer; }
+        tr.val-row:hover td { background: #f1f5f9; }
+        tr.val-row.open td { background: #eef2ff; }
+        tr.val-detail-row > td { background: #f8fafc; padding: 10px 16px 14px; text-align: left; }
+        .val-detail-title { font-weight: 700; font-size: 13px; margin-bottom: 8px; }
+        .val-detail-title span { font-weight: 400; color: #64748b; font-size: 11.5px; }
+        .val-detail-wrap { position: sticky; left: 16px; width: max-content; max-width: calc(100vw - 80px); overflow-x: auto; }
+        table.val-detail { border-collapse: collapse; font-size: 12px; background: #fff; width: auto !important; min-width: 0 !important; }
+        table.val-detail th, table.val-detail td { border: 1px solid #e2e8f0; padding: 4px 8px; text-align: left; white-space: nowrap; }
+        table.val-detail th { background: #f1f5f9; font-weight: 600; }
+        table.val-detail td.num, table.val-detail th.num { text-align: right; }
+        table.val-detail tr.risk td { background: #fff1f2; }
+        table.val-detail tr.noexp td { background: #fafafa; }
+        .val-detail-note { margin-top: 6px; font-size: 11px; color: #64748b; line-height: 1.6; }
         .slow-badge { display: inline-block; padding: 2px 7px; border-radius: 4px; font-size: 11px; font-weight: 700; white-space: nowrap; }
         .slow-t1 { background: #fef9c3; color: #854d0e; }
         .slow-t2 { background: #ffedd5; color: #c2410c; }
@@ -662,6 +676,9 @@
     const EXP_LABEL = ['12~18개월', '6~12개월', '6개월 미만', '18개월 초과'];
     const SLOW_TIER = ['', '주의', '경고', '심각'];
     let slowOnly = false;
+    const EXPIRY_NONE = SLOW.expiry_none || {};
+    const openValDetail = new Set();   // 재고자산액 표에서 펼친 품목 (창고·유통기한별 상세)
+    function toggleValDetail(key) { openValDetail.has(key) ? openValDetail.delete(key) : openValDetail.add(key); renderValueTable(); }
     function monthAvgOut(v) {   // v = [오래된 달, …, 최근 달]
         if (!v || !v.length) return { m1: 0, m2: 0, m3: 0, avg: 0 };
         const L = v.length, m1 = v[L - 1], m2 = v[L - 1] + (v[L - 2] || 0), m3 = v.reduce((a, b) => a + b, 0);
@@ -695,7 +712,7 @@
             p.outTier = monthsTier(p.months);
             const ex = EXPIRY[String(p.row.code).toUpperCase()] || {};
             const c = costOf(p.row);
-            p.q = [0, 0, 0, 0]; p.exp = [0, 0, 0, 0]; p.risk = [0, 0, 0, 0]; p.expTier = 0; p.expQty = 0;
+            p.q = [0, 0, 0, 0]; p.exp = [0, 0, 0, 0]; p.risk = [0, 0, 0, 0]; p.expTier = 0; p.expQty = 0; p.lots = [];
             Object.entries(p.byR).forEach(([k, qty]) => {
                 if (!qty) return;
                 const rq = [0, 0, 0, 0];
@@ -707,7 +724,7 @@
                     // 이 코드·권역 재고의 월 출고 속도 (통합 제품명 소진 개월과 같은 속도로 줄어든다고 봄)
                     const rate = p.months === Infinity ? 0 : (p.months > 0 ? qty / p.months : 0);
                     let cum = 0;
-                    b.forEach(([days, lq]) => {                       // 잔여일 오름차순 = 먼저 파는 순서
+                    b.forEach(([days, lq, wh, date, lot]) => {        // 잔여일 오름차순 = 먼저 파는 순서
                         const qq = lq * f;
                         if (!qq) return;
                         cum += qq; covered += qq;
@@ -716,6 +733,7 @@
                         let risk = et ? Math.max(0, Math.min(qq, cum - rate * Math.max(0, days) / 30.4375)) : 0;   // 기한 안에 못 파는 수량
                         if (risk < 0.5) risk = 0;
                         else { p.risk[i] += risk; p.expTier = Math.max(p.expTier, et); }
+                        p.lots.push({ code: p.row.code, region: k, wh: wh || '', date: date || '', lot: lot || '', days, qty: lq, risk, i, scaled: f < 1 });
                         rq[Math.max(et, p.outTier)] += risk;           // 두 기준 중 더 심한 쪽
                         rq[p.outTier] += qq - risk;
                     });
@@ -769,6 +787,30 @@
                   `유통기한이 없는 창고(KCTC·FBA·FBT·국내·일본 등)는 출고 기준만 적용`
                 : `• 유통기한 파일(재고상세_LOT_*.xlsx)이 없어 출고 기준으로만 판정`);
     }
+    function renderValDetail(e, grp, cols) {
+        const n = v => Math.round(v).toLocaleString();
+        const regName = k => { const r = valueRegions(true).find(x => x.key === k); return r ? regionCode(r) : k.toUpperCase(); };
+        const lotRows = e.lots.map(l => {
+            const m = Math.max(0, l.days) / 30.4375;
+            const badge = l.i < 3 ? `<span class="slow-badge slow-t${EXP_TIER[l.i]}">${EXP_LABEL[l.i]}</span>` : `<span style="color:#64748b;">${EXP_LABEL[l.i]}</span>`;
+            return `<tr${l.risk >= 0.5 ? ' class="risk"' : ''}>${grp ? `<td>${l.code}</td>` : ''}<td>${l.wh}</td><td>${regName(l.region)}</td><td>${l.lot || '-'}</td>
+                <td>${l.date || '-'}</td><td class="num">${l.days < 0 ? '만료' : m.toFixed(1) + '개월'}</td><td>${badge}</td>
+                <td class="num">${n(l.qty)}</td><td class="num">${l.risk >= 0.5 ? n(l.risk) : (l.i < 3 ? '기한 내 소진' : '-')}</td></tr>`;
+        }).join('');
+        const none = [].concat(...e.codes.map(c => (EXPIRY_NONE[String(c).toUpperCase()] || []).map(([wh, q]) => ({ c, wh, q }))))
+            .sort((a, b) => b.q - a.q);
+        const noneRows = none.map(x => `<tr class="noexp">${grp ? `<td>${x.c}</td>` : ''}<td>${x.wh}</td><td colspan="5" style="color:#64748b;">유통기한 정보 없음 (출고 기준으로만 판정)</td>
+                <td class="num">${n(x.q)}</td><td class="num">-</td></tr>`).join('');
+        const scaled = e.lots.some(l => l.scaled);
+        const body = lotRows || noneRows ? `<table class="val-detail">
+            <thead><tr>${grp ? '<th>품목코드</th>' : ''}<th>창고</th><th>권역</th><th>Lot #</th><th>유효기간</th><th>잔여</th><th>구간</th><th class="num">가용 재고</th><th class="num">기한 내 소진 불가</th></tr></thead>
+            <tbody>${lotRows}${noneRows}</tbody></table>` : '<div style="color:#64748b;">재고상세_LOT 파일에 이 품목의 재고가 없습니다.</div>';
+        return `<tr class="val-detail-row"><td colspan="${cols}"><div class="val-detail-wrap">
+            <div class="val-detail-title">📦 ${e.code} — 창고·유통기한별 재고 <span>(${SLOW.expiry_file || '재고상세_LOT 파일 없음'} 기준 · 유통기한 짧은 순)</span></div>
+            ${body}
+            <div class="val-detail-note">• 기한 내 소진 불가 = 유통기한 짧은 Lot부터 월평균 출고 속도로 판다고 볼 때 유효기간까지 남는 수량${scaled ? ' · LOT 수량이 대시보드 재고보다 많은 권역은 대시보드 재고에 맞춰 비율로 줄여 계산' : ''}<br>
+            • 가용 재고는 LOT 파일 수량이라 표의 보관 수량(재고 파일 기준)과 조금 다를 수 있습니다</div></div></td></tr>`;
+    }
     function toggleSlowOnly() {
         slowOnly = !slowOnly;
         document.getElementById('val-slow-only').classList.toggle('on', slowOnly);
@@ -810,6 +852,7 @@
             e.tier = Math.max(0, ...ps.map(p => p.tier));
             e.exp = [0, 1, 2, 3].map(i => ps.reduce((a, p) => a + p.exp[i], 0));
             e.risk = [0, 1, 2, 3].map(i => ps.reduce((a, p) => a + p.risk[i], 0));
+            e.lots = [].concat(...ps.map(p => p.lots)).sort((a, b) => a.days - b.days);
             e.expTier = Math.max(0, ...ps.map(p => p.expTier));
             e.outTier = Math.max(0, ...ps.map(p => p.outTier));
             const gk = grp ? e.code : (ps[0] ? ps[0].g : e.code);
@@ -847,7 +890,8 @@
             regs.forEach(r => T.by[r.key] = (T.by[r.key] || 0) + (e.byRegion[r.key] || 0));
             const costCell = grp ? `<td class="num" title="${e.codes.join(', ')}">${e.codes.length}개</td>`
                 : `<td class="num"${e.cost ? '' : ' style="color:#b45309;" title="원가 없음 — 금액 0원으로 계산"'}>${e.cost ? n(e.cost) : '⚠️ 없음'}</td>`;
-            return `<tr><td>${e.code}</td><td style="text-align:left;">${e.name}</td>${costCell}
+            const dkey = (grp ? 'g:' : 'c:') + e.code, isOpen = openValDetail.has(dkey);
+            return `<tr class="val-row${isOpen ? ' open' : ''}" data-k="${encodeURIComponent(dkey)}" onclick="toggleValDetail(decodeURIComponent(this.dataset.k))" title="클릭: 창고·유통기한별 재고 보기"><td>${isOpen ? '▾' : '▸'} ${e.code}</td><td style="text-align:left;">${e.name}</td>${costCell}
                 ${regs.map(r => `<td class="num">${e.byRegion[r.key] ? n(e.byRegion[r.key]) : '-'}</td>`).join('')}
                 <td class="num">${n(e.stockQty)}</td><td class="num">${n(e.stockVal)}</td>
                 <td class="num" title="항공 ${n(e.airQty)} · 해상 ${n(e.seaQty)}">${n(e.airQty + e.seaQty)}</td><td class="num">${n(e.transitVal)}</td>
@@ -855,7 +899,13 @@
                 <td class="num">${n(e.out.m1)}</td><td class="num">${n(e.out.m2)}</td><td class="num">${n(e.out.m3)}</td>
                 <td class="num">${n(Math.round(e.out.avg))}</td>
                 <td class="num"${grp ? '' : ` title="이 코드만: ${slowMonthsLabel(e.ownMonths)}"`}>${e.months > 0 ? slowMonthsLabel(e.months) : '-'}</td>
-                <td title="${e.exp.map((q, i) => q >= 0.5 ? `${EXP_LABEL[i]} ${n(Math.round(q))}개` + (i < 3 ? ` (기한 내 소진 불가 ${n(Math.round(e.risk[i]))})` : '') : '').filter(Boolean).join(' · ')}">${(() => {
+                <td title="${(() => {
+                    const head = e.exp.map((q, i) => q >= 0.5 ? `${EXP_LABEL[i]} ${n(Math.round(q))}개` + (i < 3 ? ` (기한 내 소진 불가 ${n(Math.round(e.risk[i]))})` : '') : '').filter(Boolean).join(' · ');
+                    const rl = e.lots.filter(l => l.risk >= 0.5);
+                    return head + (rl.length ? '&#10;&#10;[기한 내 소진 불가 재고]&#10;' + rl.map(l =>
+                        `${grp ? l.code + ' · ' : ''}${l.wh} · 유효기간 ${l.date || '-'} (잔여 ${(Math.max(0, l.days) / 30.4375).toFixed(1)}개월)${l.lot ? ' · Lot ' + l.lot : ''} · 재고 ${n(l.qty)} 중 소진 불가 ${n(Math.round(l.risk))}`).join('&#10;') : '')
+                        + '&#10;&#10;행을 클릭하면 창고·유통기한별 전체 재고를 볼 수 있습니다';
+                })()}">${(() => {
                     const tq = e.exp.reduce((a, b) => a + b, 0);
                     if (tq < 0.5) return '-';
                     if (!e.expTier) {
@@ -867,7 +917,8 @@
                 })()}</td>
                 <td title="유통기한 기준: ${e.expTier ? SLOW_TIER[e.expTier] : '해당 없음'} · 출고 기준: ${e.outTier ? SLOW_TIER[e.outTier] : '해당 없음'}">${e.tier ? `<span class="slow-badge slow-t${e.tier}">${SLOW_TIER[e.tier]}</span>` : '-'}</td>
                 <td class="num">${e.slowQty ? n(Math.round(e.slowQty)) : '-'}</td>
-                <td class="num slow-val">${e.slowVal ? n(Math.round(e.slowVal)) : '-'}</td></tr>`;
+                <td class="num slow-val">${e.slowVal ? n(Math.round(e.slowVal)) : '-'}</td></tr>`
+                + (isOpen ? renderValDetail(e, grp, 17 + regs.length) : '');
         }).join('');
         document.getElementById('tfoot4').innerHTML = `<tr class="table-footer-row">
             <td colspan="3" style="text-align:left;padding-left:15px;">합계 (${items.length}개${kw ? ', 검색 결과' : ''})</td>
