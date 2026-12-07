@@ -271,7 +271,7 @@
     <a class="v2-compare-link" id="legacy-link" href="dashboard_legacy.html" target="_blank" rel="noopener" style="display:none;">↗ 기존 대시보드 열기 (비교용)</a>
     <script>try { if (location.protocol === 'file:') document.getElementById('legacy-link').style.display = ''; } catch (e) {}</script>
     <p>정렬 기준: 마스터 계정 상품라인 -> 통합 제품명 그룹화 순 | 필터링: 재고·판매·국내재고가 모두 0인 품목만 제외 (결품 판매중 SKU는 🚨 배지로 표시)</p>
-    <p id="last-updated" style="margin-top:6px; font-size:12px; opacity:0.75;">최종 갱신: 2026-12-07 12:25</p>
+    <p id="last-updated" style="margin-top:6px; font-size:12px; opacity:0.75;">최종 갱신: 2026-12-07 12:30</p>
     <div style="margin-top:8px; display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
         <label style="font-size:12px; opacity:0.9;">🕐 시점 비교:
             <select id="compare-select" onchange="onCompareChange(this.value)"
@@ -341,7 +341,7 @@
             <div class="kpi-value value" id="kpi-stock-value">—</div>
             <div class="kpi-sub value" id="kpi-stock-value-sub">계산 중...</div>
         </div>
-        <div class="kpi-card slow" style="cursor:pointer;" onclick="openValueTab(true)" title="잔여 유통기한 18개월 이하 또는 소진 예상 12개월 초과 (더 심한 쪽) · 클릭하면 부진 재고만 보기">
+        <div class="kpi-card slow" style="cursor:pointer;" onclick="openValueTab(true)" title="유통기한(18개월 이하) 안에 못 파는 재고 또는 소진 예상 12개월 초과 (더 심한 쪽) · 클릭하면 부진 재고만 보기">
             <div class="kpi-label slow">🐢 부진 재고자산액</div>
             <div class="kpi-value slow" id="kpi-slow-value">—</div>
             <div class="kpi-sub slow" id="kpi-slow-value-sub">계산 중...</div>
@@ -866,7 +866,9 @@
         items = items.filter(e => e.stockQty + e.airQty + e.seaQty > 0);
         if (slowOnly) items = items.filter(e => e.slowVal > 0 || e.slowQty > 0);
         if (kw) items = items.filter(e => (e.code + ' ' + e.name + ' ' + e.codes.join(' ')).toLowerCase().includes(kw));
-        if (slowOnly) items.sort((a, b) => b.slowVal - a.slowVal);
+        // 부진 재고만: 부진 구분 심각 → 경고 → 주의, 같은 구분 안에서는 잔여 유통기한 짧은 순(유통기한 정보 없으면 뒤), 그다음 부진 자산액 큰 순
+        const minDays = e => e.lots && e.lots.length ? Math.min(...e.lots.map(l => l.days)) : Infinity;
+        if (slowOnly) items.sort((a, b) => (b.tier - a.tier) || (minDays(a) - minDays(b)) || (b.slowVal - a.slowVal));
         else items.sort((a, b) => (b.stockVal + b.transitVal) - (a.stockVal + a.transitVal));
 
         const n = v => v.toLocaleString();
