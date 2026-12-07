@@ -271,7 +271,7 @@
         table.val-detail tr.noexp td { background: #fafafa; }
         .val-detail-note { margin-top: 6px; font-size: 11px; color: #64748b; line-height: 1.6; }
         .slow-badge { display: inline-block; padding: 2px 7px; border-radius: 4px; font-size: 11px; font-weight: 700; white-space: nowrap; }
-        .slow-t1 { background: #fef9c3; color: #854d0e; }
+        .slow-t1 { background: #e2e8f0; color: #334155; }
         .slow-t2 { background: #ffedd5; color: #c2410c; }
         .slow-t3 { background: #fee2e2; color: #b91c1c; }
         .val-summary tr.slow-total td { font-weight: 800; background: #fff7ed; color: #9a3412; }
@@ -286,7 +286,7 @@
     <a class="v2-compare-link" id="legacy-link" href="dashboard_legacy.html" target="_blank" rel="noopener" style="display:none;">↗ 기존 대시보드 열기 (비교용)</a>
     <script>try { if (location.protocol === 'file:') document.getElementById('legacy-link').style.display = ''; } catch (e) {}</script>
     <p>정렬 기준: 마스터 계정 상품라인 -> 통합 제품명 그룹화 순 | 필터링: 재고·판매·국내재고가 모두 0인 품목만 제외 (결품 판매중 SKU는 🚨 배지로 표시)</p>
-    <p id="last-updated" style="margin-top:6px; font-size:12px; opacity:0.75;">최종 갱신: 2026-12-07 15:41</p>
+    <p id="last-updated" style="margin-top:6px; font-size:12px; opacity:0.75;">최종 갱신: 2026-12-07 15:54</p>
     <div style="margin-top:8px; display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
         <label style="font-size:12px; opacity:0.9;">🕐 시점 비교:
             <select id="compare-select" onchange="onCompareChange(this.value)"
@@ -356,7 +356,7 @@
             <div class="kpi-value value" id="kpi-stock-value">—</div>
             <div class="kpi-sub value" id="kpi-stock-value-sub">계산 중...</div>
         </div>
-        <div class="kpi-card slow" style="cursor:pointer;" onclick="openValueTab(true)" title="유통기한 있는 재고: 잔여 유통기한(18개월 이하) 안에 못 파는 수량 · 유통기한 없는 재고: 소진 예상 12개월 초과 · 클릭하면 부진 재고만 보기">
+        <div class="kpi-card slow" style="cursor:pointer;" onclick="openValueTab(true)" title="유통기한 있는 재고: 잔여 유통기한(18개월 이하) 안에 못 파는 수량 · 유통기한 없는 재고: 소진 예상 12개월 초과·출고 없음 · 클릭하면 부진 재고만 보기">
             <div class="kpi-label slow">🐢 부진 재고자산액</div>
             <div class="kpi-value slow" id="kpi-slow-value">—</div>
             <div class="kpi-sub slow" id="kpi-slow-value-sub">계산 중...</div>
@@ -689,6 +689,7 @@
          유통기한 짧은 Lot부터 월평균 출고 속도로 소진시켜, 기한 안에 못 파는 수량만 부진 (2026-12-07 사용자 결정)
          → 그 수량을 잔여 유통기한 13~18개월(12 초과~18 이하) 경고 / 12개월 이하 심각, 18개월 초과 Lot은 부진 아님 (유통기한 있는 재고는 유통기한 기준만,
            유통기한 정보가 없는 재고만 출고 기준 — 2026-12-07 사용자 결정).
+         단계 번호: 1 = 유통기한 없음(유통기한 정보 없는 재고 중 소진 예상 12개월 초과·출고 없음), 2 = 경고, 3 = 심각.
          코드·권역의 출고 속도 = 그 재고 ÷ 통합 제품명 소진 예상 개월 (권역 재고 비중대로 출고 배분).
          LOT 파일 수량이 대시보드 재고보다 많으면 대시보드 재고에 맞춰 비율로 줄임. */
     const SLOW = (gradeMeta && gradeMeta.slow) || { months: [], out_code: {}, out_group: {} };
@@ -696,7 +697,7 @@
     const EXP_TIER = [1, 2, 3, 0];
     function expBucket(days) { const m = days / 30.4375; return m > 18 ? 3 : m > 12 ? 1 : 2; }   // 버킷 [(미사용), 13~18개월(12 초과~18 이하), 12개월 이하, 18개월 초과=부진 아님] → 부진 단계
     const EXP_LABEL = ['', '13~18개월', '12개월 이하', '18개월 초과'];
-    const SLOW_TIER = ['', '주의', '경고', '심각'];
+    const SLOW_TIER = ['', '유통기한 없음', '경고', '심각'];
     let slowOnly = false;
     const EXPIRY_NONE = SLOW.expiry_none || {};
     const openValDetail = new Set();   // 재고자산액 표에서 펼친 품목 (창고·유통기한별 상세)
@@ -760,7 +761,7 @@
                         rq[0] += qq - risk;                            // 기한 안에 팔리는 수량은 부진 아님
                     });
                 }
-                rq[p.outTier] += qty - covered;                      // 유통기한 정보 없는 나머지는 출고 기준
+                rq[p.outTier ? 1 : 0] += qty - covered;              // 유통기한 정보 없는 나머지: 출고 기준 부진이면 '유통기한 없음'(1)
                 p.expQty += covered; p.noExpQty += qty - covered;
                 for (let t = 1; t <= 3; t++) if (rq[t]) { T.reg[k].q[t] += rq[t]; T.reg[k].v[t] += rq[t] * c; }
                 rq.forEach((v, t) => p.q[t] += v);
@@ -770,7 +771,7 @@
             p.slowVal = p.slowQty * c;
             T.expQty += p.expQty;
             for (let t = 1; t <= 3; t++) { T.o[t] += p.q[t] * c; T.oq[t] += p.q[t]; }
-            if (p.months === Infinity) T.noOut += p.q[3] * c;
+            if (p.months === Infinity) T.noOut += p.q[1] * c;
         });
         _slowCache = { perCode, gMonths, T };
         return _slowCache;
@@ -779,7 +780,7 @@
         const { T } = computeSlow();
         document.getElementById('kpi-slow-value').innerHTML = formatEok(T.o[1] + T.o[2] + T.o[3]);
         document.getElementById('kpi-slow-value-sub').textContent =
-            (T.o[1] ? `주의 ${fmtEokShort(T.o[1])} · ` : '') + `경고 ${fmtEokShort(T.o[2])} · 심각 ${fmtEokShort(T.o[3])}`;
+            `경고 ${fmtEokShort(T.o[2])} · 심각 ${fmtEokShort(T.o[3])} · 유통기한 없음 ${fmtEokShort(T.o[1])}`;
     }
     function renderSlowSummary() {
         const { T } = computeSlow();
@@ -791,21 +792,22 @@
         const cell = (q, v) => `<td>${n(q)}</td><td>${formatEok(v)}</td>`;
         document.getElementById('slow-summary').innerHTML = `
             <tr><th>판정 기준</th>
-                <th colspan="2"><span class="slow-badge slow-t2">경고</span> 유통기한 13~18개월 내 소진 불가 · (유통기한 없는 재고) 소진 12개월 초과~18개월</th>
-                <th colspan="2"><span class="slow-badge slow-t3">심각</span> 유통기한 12개월 이하 내 소진 불가 · (유통기한 없는 재고) 소진 18개월 초과 · 출고 없음</th>
+                <th colspan="2"><span class="slow-badge slow-t2">경고</span> 잔여 유통기한 13개월 이상~18개월 이하</th>
+                <th colspan="2"><span class="slow-badge slow-t3">심각</span> 잔여 유통기한 12개월 이하</th>
+                <th colspan="2"><span class="slow-badge slow-t1">유통기한 없음</span> 소진 예상 12개월 초과 · 출고 없음</th>
                 <th colspan="2">부진 합계</th></tr>
-            <tr><th></th><th>수량</th><th>자산액</th><th>수량</th><th>자산액</th><th>수량</th><th>자산액</th></tr>
-            ${regs.map(r => { const g = T.reg[r.key]; const sq = g.q[2] + g.q[3]; return sq >= 0.5 ? `<tr><td>${regionLabel(r)}</td>
-                ${cell(g.q[2], g.v[2])}${cell(g.q[3], g.v[3])}${cell(sq, g.v[2] + g.v[3])}</tr>` : ''; }).join('')}
+            <tr><th></th><th>수량</th><th>자산액</th><th>수량</th><th>자산액</th><th>수량</th><th>자산액</th><th>수량</th><th>자산액</th></tr>
+            ${regs.map(r => { const g = T.reg[r.key]; const sq = g.q[1] + g.q[2] + g.q[3]; return sq >= 0.5 ? `<tr><td>${regionLabel(r)}</td>
+                ${cell(g.q[2], g.v[2])}${cell(g.q[3], g.v[3])}${cell(g.q[1], g.v[1])}${cell(sq, g.v[1] + g.v[2] + g.v[3])}</tr>` : ''; }).join('')}
             <tr class="slow-total"><td>합계${regs.length < valueRegions(true).length ? ' (선택 권역)' : ''}</td>
-                ${(() => { const s = [2, 3].map(t => regs.reduce((a, r) => [a[0] + T.reg[r.key].q[t], a[1] + T.reg[r.key].v[t]], [0, 0]));
-                    return s.map(x => cell(x[0], x[1])).join('') + cell(s[0][0] + s[1][0], s[0][1] + s[1][1]); })()}</tr>`;
+                ${(() => { const s = [2, 3, 1].map(t => regs.reduce((a, r) => [a[0] + T.reg[r.key].q[t], a[1] + T.reg[r.key].v[t]], [0, 0]));
+                    return s.map(x => cell(x[0], x[1])).join('') + cell(s[0][0] + s[1][0] + s[2][0], s[0][1] + s[1][1] + s[2][1]); })()}</tr>`;
         document.getElementById('slow-note').innerHTML =
             `• 월평균 출고 = (1개월 총량 + 2개월 총량÷2 + 3개월 총량÷3) ÷ 3 · ${per} · 출고 = US/UK 수불부(총합−fake), EU/JP 판매 파일<br>` +
-            `• 소진 예상 개월 = 통합 제품명의 전 권역 보관 재고 ÷ 월평균 출고 (구코드·신코드를 합쳐서 판단) · 유통기한 없는 재고는 12개월 이하면 부진 아님 · 심각 중 '출고 없음'(3개월 출고 0) ${formatEok(T.noOut)}<br>` +
+            `• 소진 예상 개월 = 통합 제품명의 전 권역 보관 재고 ÷ 월평균 출고 (구코드·신코드를 합쳐서 판단) · 유통기한 없는 재고는 12개월 이하면 부진 아님 · 유통기한 없음 중 '출고 없음'(3개월 출고 0) ${formatEok(T.noOut)}<br>` +
             (SLOW.expiry_file
-                ? `• 유통기한 = ${SLOW.expiry_file}의 잔여 유효기간 (코드·권역별) · 유통기한이 있는 재고 ${n(T.expQty)}개는 유통기한 짧은 Lot부터 월평균 출고로 팔린다고 보고, 기한 안에 못 파는 수량만 부진(잔여 13~18개월 경고 · 12개월 이하 심각), 기한 안에 팔리는 수량과 잔여 18개월 초과 Lot은 부진 아님 · ` +
-                  `유통기한이 없는 창고(KCTC·FBA·FBT·국내·일본 등) 재고는 출고 기준(소진 예상 개월) 적용`
+                ? `• 경고·심각 = ${SLOW.expiry_file}의 잔여 유효기간 (코드·권역별) · 유통기한이 있는 재고 ${n(T.expQty)}개는 유통기한 짧은 Lot부터 월평균 출고로 팔린다고 보고, 기한 안에 못 파는 수량만 부진(잔여 13~18개월 경고 · 12개월 이하 심각), 기한 안에 팔리는 수량과 잔여 18개월 초과 Lot은 부진 아님<br>` +
+                  `• 유통기한 없음 = 유통기한 정보가 없는 창고(KCTC·FBA·FBT·국내·일본 등) 재고 중 소진 예상 12개월 초과 또는 출고 없음`
                 : `• 유통기한 파일(재고상세_LOT_*.xlsx)이 없어 출고 기준으로만 판정`);
     }
     function renderValDetail(e, grp, cols) {
@@ -896,7 +898,7 @@
         if (slowOnly) items = items.filter(e => e.slowVal > 0 || e.slowQty > 0);
         if (valueBrand) items = items.filter(e => e.brand === valueBrand);
         if (kw) items = items.filter(e => (e.code + ' ' + e.name + ' ' + e.codes.join(' ')).toLowerCase().includes(kw));
-        // 부진 재고만: 부진 구분 심각 → 경고, 같은 구분 안에서는 잔여 유통기한 짧은 순(유통기한 정보 없으면 뒤), 그다음 부진 자산액 큰 순
+        // 부진 재고만: 부진 구분 심각 → 경고 → 유통기한 없음, 같은 구분 안에서는 잔여 유통기한 짧은 순(유통기한 정보 없으면 뒤), 그다음 부진 자산액 큰 순
         const minDays = e => e.lots && e.lots.length ? Math.min(...e.lots.map(l => l.days)) : Infinity;
         if (slowOnly) items.sort((a, b) => (b.tier - a.tier) || (minDays(a) - minDays(b)) || (b.slowVal - a.slowVal));
         else items.sort((a, b) => (b.stockVal + b.transitVal) - (a.stockVal + a.transitVal));
@@ -914,7 +916,7 @@
             <th class="num" title="(1개월 + 2개월÷2 + 3개월÷3) ÷ 3">월평균<br>출고량</th>
             <th class="num" title="${grp ? '전 권역 보관 재고 ÷ 월평균 출고' : '통합 제품명 기준 (구코드·신코드 합산) — 마우스를 올리면 이 코드만의 값'}">소진 예상<br>개월</th>
             <th title="재고상세_LOT 파일의 잔여 유효기간 — 유통기한 정보가 있는 재고만 (마우스를 올리면 구간별 수량)">잔여 유통기한</th>
-            <th title="유통기한 있는 재고는 유통기한 기준, 유통기한 없는 재고는 출고 기준 — 둘 중 더 심한 단계를 표시">부진 구분</th><th class="num">부진 수량</th><th class="num">부진 자산액</th></tr>`;
+            <th title="심각 → 경고 → 유통기한 없음 순으로, 이 품목에 해당하는 가장 심한 구분을 표시">부진 구분</th><th class="num">부진 수량</th><th class="num">부진 자산액</th></tr>`;
         const T = { stockQty: 0, stockVal: 0, trQty: 0, transitVal: 0, by: {}, slowQty: 0, slowVal: 0 };
         document.getElementById('tbody4').innerHTML = items.map(e => {
             T.stockQty += e.stockQty; T.stockVal += e.stockVal; T.trQty += e.airQty + e.seaQty; T.transitVal += e.transitVal;
@@ -947,7 +949,7 @@
                     const i = EXP_TIER.indexOf(e.expTier);
                     return `<span class="slow-badge slow-t${e.expTier}">${EXP_LABEL[i]}</span> 소진 불가 ${n(Math.round(e.risk[i]))}`;
                 })()}</td>
-                <td title="유통기한 있는 재고(유통기한 기준): ${e.expQty ? (e.expTier ? SLOW_TIER[e.expTier] : '부진 아님') : '없음'} · 유통기한 없는 재고(출고 기준): ${e.noExpQty >= 0.5 ? (e.outTier ? SLOW_TIER[e.outTier] : '부진 아님') : '없음'}">${e.tier ? `<span class="slow-badge slow-t${e.tier}">${SLOW_TIER[e.tier]}</span>` : '-'}</td>
+                <td title="유통기한 있는 재고(유통기한 기준): ${e.expQty ? (e.expTier ? SLOW_TIER[e.expTier] : '부진 아님') : '없음'} · 유통기한 없는 재고: ${e.noExpQty >= 0.5 ? (e.outTier ? '부진 (소진 예상 12개월 초과·출고 없음)' : '부진 아님 (소진 예상 12개월 이하)') : '없음'}">${e.tier ? `<span class="slow-badge slow-t${e.tier}">${SLOW_TIER[e.tier]}</span>` : '-'}</td>
                 <td class="num">${e.slowQty ? n(Math.round(e.slowQty)) : '-'}</td>
                 <td class="num slow-val">${e.slowVal ? n(Math.round(e.slowVal)) : '-'}</td></tr>`
                 + (isOpen ? renderValDetail(e, grp, 17 + regs.length) : '');
