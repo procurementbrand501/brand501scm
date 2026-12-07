@@ -241,6 +241,16 @@
         #scmTable4 td.val-strong { font-weight: 800; color: #166534; }
         .kpi-card.slow { background: #fff7ed; border-color: #fdba74; }
         .kpi-label.slow { color: #9a3412; } .kpi-value.slow { color: #c2410c; } .kpi-sub.slow { color: #ea580c; }
+        /* 재고자산액 표 앞 3개 열 틀고정 */
+        #tab4 .table-container { padding-left: 0; }
+        #scmTable4 .fz { position: sticky; z-index: 2; background: #fff; }
+        #scmTable4 .fz1, #scmTable4 .fz3 { white-space: nowrap; }
+        #scmTable4 .fz2 { min-width: 220px; max-width: 300px; }
+        #scmTable4 thead .fz { background: #f8fafc; z-index: 3; }
+        #scmTable4 tfoot .fz { background: #f8fafc; }
+        #scmTable4 .fz3 { box-shadow: 2px 0 0 #94a3b8; }
+        #scmTable4 tr.val-row:hover td.fz { background: #f1f5f9; }
+        #scmTable4 tr.val-row.open td.fz { background: #eef2ff; }
         tr.val-row { cursor: pointer; }
         tr.val-row:hover td { background: #f1f5f9; }
         tr.val-row.open td { background: #eef2ff; }
@@ -271,7 +281,7 @@
     <a class="v2-compare-link" id="legacy-link" href="dashboard_legacy.html" target="_blank" rel="noopener" style="display:none;">↗ 기존 대시보드 열기 (비교용)</a>
     <script>try { if (location.protocol === 'file:') document.getElementById('legacy-link').style.display = ''; } catch (e) {}</script>
     <p>정렬 기준: 마스터 계정 상품라인 -> 통합 제품명 그룹화 순 | 필터링: 재고·판매·국내재고가 모두 0인 품목만 제외 (결품 판매중 SKU는 🚨 배지로 표시)</p>
-    <p id="last-updated" style="margin-top:6px; font-size:12px; opacity:0.75;">최종 갱신: 2026-12-07 12:30</p>
+    <p id="last-updated" style="margin-top:6px; font-size:12px; opacity:0.75;">최종 갱신: 2026-12-07 14:16</p>
     <div style="margin-top:8px; display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
         <label style="font-size:12px; opacity:0.9;">🕐 시점 비교:
             <select id="compare-select" onchange="onCompareChange(this.value)"
@@ -873,7 +883,7 @@
 
         const n = v => v.toLocaleString();
         document.getElementById('thead4').innerHTML = `<tr>
-            <th>${grp ? '통합 제품명' : '품목코드'}</th><th>제품명</th><th class="num">${grp ? '포함 코드' : '원가(vat+)'}</th>
+            <th class="fz fz1">${grp ? '통합 코드' : '품목코드'}</th><th class="fz fz2">제품명</th><th class="num fz fz3">${grp ? '포함 코드' : '원가(vat+)'}</th>
             ${regs.map(r => `<th class="num" title="${regionLabel(r)} 보관 재고 × 원가">${regionCode(r)}<br>보관 자산액</th>`).join('')}
             <th class="num">보관 수량</th><th class="num">보관 자산액</th>
             <th class="num">이동중 수량<br><span style="font-weight:400;font-size:10.5px;">(항공+해상)</span></th><th class="num">이동중 자산액</th>
@@ -890,10 +900,10 @@
             T.stockQty += e.stockQty; T.stockVal += e.stockVal; T.trQty += e.airQty + e.seaQty; T.transitVal += e.transitVal;
             T.slowQty += e.slowQty || 0; T.slowVal += e.slowVal || 0;
             regs.forEach(r => T.by[r.key] = (T.by[r.key] || 0) + (e.byRegion[r.key] || 0));
-            const costCell = grp ? `<td class="num" title="${e.codes.join(', ')}">${e.codes.length}개</td>`
-                : `<td class="num"${e.cost ? '' : ' style="color:#b45309;" title="원가 없음 — 금액 0원으로 계산"'}>${e.cost ? n(e.cost) : '⚠️ 없음'}</td>`;
+            const costCell = grp ? `<td class="num fz fz3" title="${e.codes.join(', ')}">${e.codes.length}개</td>`
+                : `<td class="num fz fz3"${e.cost ? '' : ' style="color:#b45309;" title="원가 없음 — 금액 0원으로 계산"'}>${e.cost ? n(e.cost) : '⚠️ 없음'}</td>`;
             const dkey = (grp ? 'g:' : 'c:') + e.code, isOpen = openValDetail.has(dkey);
-            return `<tr class="val-row${isOpen ? ' open' : ''}" data-k="${encodeURIComponent(dkey)}" onclick="toggleValDetail(decodeURIComponent(this.dataset.k))" title="클릭: 창고·유통기한별 재고 보기"><td>${isOpen ? '▾' : '▸'} ${e.code}</td><td style="text-align:left;">${e.name}</td>${costCell}
+            return `<tr class="val-row${isOpen ? ' open' : ''}" data-k="${encodeURIComponent(dkey)}" onclick="toggleValDetail(decodeURIComponent(this.dataset.k))" title="클릭: 창고·유통기한별 재고 보기"><td class="fz fz1">${isOpen ? '▾' : '▸'} ${e.code}</td><td class="fz fz2" style="text-align:left;">${e.name}</td>${costCell}
                 ${regs.map(r => `<td class="num">${e.byRegion[r.key] ? n(e.byRegion[r.key]) : '-'}</td>`).join('')}
                 <td class="num">${n(e.stockQty)}</td><td class="num">${n(e.stockVal)}</td>
                 <td class="num" title="항공 ${n(e.airQty)} · 해상 ${n(e.seaQty)}">${n(e.airQty + e.seaQty)}</td><td class="num">${n(e.transitVal)}</td>
@@ -923,12 +933,26 @@
                 + (isOpen ? renderValDetail(e, grp, 17 + regs.length) : '');
         }).join('');
         document.getElementById('tfoot4').innerHTML = `<tr class="table-footer-row">
-            <td colspan="3" style="text-align:left;padding-left:15px;">합계 (${items.length}개${kw ? ', 검색 결과' : ''})</td>
+            <td colspan="3" class="fz fz1 fz3" style="text-align:left;padding-left:15px;">합계 (${items.length}개${kw ? ', 검색 결과' : ''})</td>
             ${regs.map(r => `<td class="num">${formatEok(T.by[r.key] || 0)}</td>`).join('')}
             <td class="num">${n(T.stockQty)}</td><td class="num">${formatEok(T.stockVal)}</td>
             <td class="num">${n(T.trQty)}</td><td class="num">${formatEok(T.transitVal)}</td>
             <td class="num">${formatEok(T.stockVal + T.transitVal)}</td>
             <td colspan="7"></td><td class="num">${n(Math.round(T.slowQty))}</td><td class="num">${formatEok(T.slowVal)}</td></tr>`;
+        freezeValueCols();
+    }
+
+    /* 재고자산액 표: 앞 3개 열(코드·제품명·포함 코드/원가) 틀고정 — 열 너비가 데이터마다 달라서 렌더 후 실제 너비로 left 계산 */
+    window.addEventListener('resize', () => { if (document.getElementById('tbody4')?.children.length) freezeValueCols(); });
+    function freezeValueCols() {
+        const tbl = document.getElementById('scmTable4');
+        const ths = [1, 2, 3].map(i => tbl.querySelector('thead .fz' + i));
+        if (ths.some(t => !t)) return;
+        const left = [0, ths[0].offsetWidth, ths[0].offsetWidth + ths[1].offsetWidth];
+        [1, 2, 3].forEach(i => tbl.querySelectorAll('.fz' + i).forEach(c => {
+            if (i === 3 && c.classList.contains('fz1')) return;   // 합계 칸(colspan 3)은 fz1 위치
+            c.style.left = left[i - 1] + 'px';
+        }));
     }
 
     /* ══════════ 포캐스팅 급변동 ══════════
