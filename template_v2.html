@@ -239,6 +239,9 @@
         .val-summary tr.val-total td { font-weight: 800; background: #f0fdf4; color: #166534; }
         .val-view-btn { padding: 6px 14px; border: 1px solid #cbd5e1; background: #fff; border-radius: 999px; font-size: 12.5px; font-weight: 600; color: #475569; cursor: pointer; }
         .val-view-btn.on { background: #166534; border-color: #166534; color: #fff; }
+        .val-brand-group { display: inline-flex; gap: 4px; margin-left: 8px; padding: 3px; background: #f1f5f9; border-radius: 999px; }
+        .val-brand-group .val-view-btn { padding: 4px 12px; }
+        .val-brand-btn.on { background: #1e3a8a; border-color: #1e3a8a; }
         #scmTable4 td.num, #scmTable4 th.num { text-align: right; }
         #scmTable4 td.val-strong { font-weight: 800; color: #166534; }
         .kpi-card.slow { background: #fff7ed; border-color: #fdba74; }
@@ -494,6 +497,12 @@
         <div style="display:flex; gap:6px; align-items:center;">
             <button class="val-view-btn on" id="val-view-code" onclick="setValueView('code')">개별 코드</button>
             <button class="val-view-btn" id="val-view-group" onclick="setValueView('group')">통합 제품명</button>
+            <span class="val-brand-group">
+                <button class="val-view-btn val-brand-btn on" data-brand="" onclick="setValueBrand(this)">전체</button>
+                <button class="val-view-btn val-brand-btn" data-brand="닥터멜락신" onclick="setValueBrand(this)">닥터멜락신</button>
+                <button class="val-view-btn val-brand-btn" data-brand="메종드펜세" onclick="setValueBrand(this)">메종드펜세</button>
+                <button class="val-view-btn val-brand-btn" data-brand="바버501" onclick="setValueBrand(this)">바버501</button>
+            </span>
             <button class="val-view-btn" id="val-slow-only" onclick="toggleSlowOnly()" style="margin-left:8px;">🐢 부진 재고만</button>
         </div>
         <div class="search-box">
@@ -823,6 +832,13 @@
             <div class="val-detail-note">• 기한 내 소진 불가 = 유통기한 짧은 Lot부터 월평균 출고 속도로 판다고 볼 때 유효기간까지 남는 수량${scaled ? ' · LOT 수량이 대시보드 재고보다 많은 권역은 대시보드 재고에 맞춰 비율로 줄여 계산' : ''}<br>
             • 가용 재고는 LOT 파일 수량이라 표의 보관 수량(재고 파일 기준)과 조금 다를 수 있습니다</div></div></td></tr>`;
     }
+    // 재고자산액 품목 표 브랜드 선택 ('' = 전체)
+    let valueBrand = '';
+    function setValueBrand(btn) {
+        valueBrand = btn.dataset.brand;
+        document.querySelectorAll('.val-brand-btn').forEach(b => b.classList.toggle('on', b === btn));
+        renderValueTable();
+    }
     function toggleSlowOnly() {
         slowOnly = !slowOnly;
         document.getElementById('val-slow-only').classList.toggle('on', slowOnly);
@@ -835,13 +851,13 @@
         const grp = valueView === 'group';
         let items;
         if (grp) {
-            const nameOf = {};
-            groupedData.forEach(r => { nameOf[r['통합 제품명']] = r.name; });
+            const nameOf = {}, brandOf = {};
+            groupedData.forEach(r => { nameOf[r['통합 제품명']] = r.name; brandOf[r['통합 제품명']] = r.brand; });
             const g = {};
             rawData.forEach(row => {
                 const key = row['통합 제품명'] && row['통합 제품명'] !== '미등록' ? row['통합 제품명'] : row.code;
                 const v = rowValues(row, regs);
-                if (!g[key]) g[key] = { code: key, name: nameOf[key] || row.name, codes: [], stockQty: 0, stockVal: 0, airQty: 0, seaQty: 0, transitVal: 0, byRegion: {} };
+                if (!g[key]) g[key] = { code: key, name: nameOf[key] || row.name, brand: brandOf[key] || row.brand || '', codes: [], stockQty: 0, stockVal: 0, airQty: 0, seaQty: 0, transitVal: 0, byRegion: {} };
                 const e = g[key];
                 e.codes.push(row.code);
                 e.stockQty += v.stockQty; e.stockVal += v.stockVal; e.airQty += v.airQty; e.seaQty += v.seaQty; e.transitVal += v.transitVal;
@@ -852,7 +868,7 @@
             items = rawData.map(row => {
                 const v = rowValues(row, regs);
                 const by = {}; regs.forEach(r => by[r.key] = v.byRegion[r.key].stockVal);
-                return { code: row.code, name: row.name, codes: [row.code], cost: v.cost, stockQty: v.stockQty, stockVal: v.stockVal,
+                return { code: row.code, name: row.name, brand: row.brand || '', codes: [row.code], cost: v.cost, stockQty: v.stockQty, stockVal: v.stockVal,
                          airQty: v.airQty, seaQty: v.seaQty, transitVal: v.transitVal, byRegion: by };
             });
         }
@@ -877,6 +893,7 @@
         });
         items = items.filter(e => e.stockQty + e.airQty + e.seaQty > 0);
         if (slowOnly) items = items.filter(e => e.slowVal > 0 || e.slowQty > 0);
+        if (valueBrand) items = items.filter(e => e.brand === valueBrand);
         if (kw) items = items.filter(e => (e.code + ' ' + e.name + ' ' + e.codes.join(' ')).toLowerCase().includes(kw));
         // 부진 재고만: 부진 구분 심각 → 경고 → 주의, 같은 구분 안에서는 잔여 유통기한 짧은 순(유통기한 정보 없으면 뒤), 그다음 부진 자산액 큰 순
         const minDays = e => e.lots && e.lots.length ? Math.min(...e.lots.map(l => l.days)) : Infinity;
@@ -935,7 +952,7 @@
                 + (isOpen ? renderValDetail(e, grp, 17 + regs.length) : '');
         }).join('');
         document.getElementById('tfoot4').innerHTML = `<tr class="table-footer-row">
-            <td colspan="3" class="fz fz1 fz3" style="text-align:left;padding-left:15px;">합계 (${items.length}개${kw ? ', 검색 결과' : ''})</td>
+            <td colspan="3" class="fz fz1 fz3" style="text-align:left;padding-left:15px;">합계 (${valueBrand ? valueBrand + ' · ' : ''}${items.length}개${kw ? ', 검색 결과' : ''})</td>
             ${regs.map(r => `<td class="num">${formatEok(T.by[r.key] || 0)}</td>`).join('')}
             <td class="num">${n(T.stockQty)}</td><td class="num">${formatEok(T.stockVal)}</td>
             <td class="num">${n(T.trQty)}</td><td class="num">${formatEok(T.transitVal)}</td>

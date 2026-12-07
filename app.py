@@ -1297,11 +1297,15 @@ PRODUCT_TYPE_RULES = [
 ]
 
 
-def derive_brand(name):
+def derive_brand(name, code=None):
     s = str(name or '')
     for brand, kws in BRAND_RULES:
         if any(k in s for k in kws):
             return brand
+    # 마스터 미등록 코드: 영문 상품명(Dr.Melaxin, 오타 Merlaxin 포함) / MXCB 세트·묶음 코드는 닥터멜락신
+    low = s.lower().replace(' ', '')
+    if 'melaxin' in low or 'merlaxin' in low or str(code or '').upper().startswith('MXCB'):
+        return '닥터멜락신'
     return '기타'
 
 
@@ -2007,14 +2011,14 @@ def enrich_v2_fields(json_tab1, json_tab2, master_df, sales_files, excluded_code
         """브랜드·상품라인·상품 유형: 카테고리 정리 엑셀(구매팀) 우선 → 마스터 컬럼 → 제품명 자동분류."""
         info = next((cat_file[c] for c in codes if c in cat_file), None)
         if info:
-            row['brand'] = info['brand'] or derive_brand(row['name'])
+            row['brand'] = info['brand'] or derive_brand(row['name'], codes[0])
             row['ptype'] = info['ptype'] or derive_product_type(row['name'])
             if info['line']:
                 row['상품라인'] = info['line']
             return
         if cat_file:
             cat_miss.add(codes[0])
-        b, t = cat_lookup.get(codes[0]) or (derive_brand(row['name']), derive_product_type(row['name']))
+        b, t = cat_lookup.get(codes[0]) or (derive_brand(row['name'], codes[0]), derive_product_type(row['name']))
         if cat_file:   # 파일에 없는 코드도 파일과 같은 유형 체계로 표기
             t = AUTO_TYPE_TO_FILE_TYPE.get(t, t)
         row['brand'], row['ptype'] = b, t
