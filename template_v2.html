@@ -94,6 +94,8 @@
         .tab-panel { display: none; background: var(--card-bg); border-radius: 0 12px 12px 12px; box-shadow: 0 4px 6px -1px rgba(0,0,0,0.05); }
         .tab-panel.active { display: block; }
         .table-container { overflow-x: auto; padding: 0 15px 15px; }
+        .top-scroll { overflow-x: auto; overflow-y: hidden; height: 16px; margin-bottom: 4px; }
+        .top-scroll > div { height: 1px; }
         table { width: 100%; border-collapse: collapse; text-align: center; font-size: 13px; min-width: 1750px; }
         thead tr:first-child th { font-size: 14px; font-weight: 700; padding: 12px; border-bottom: 2px solid var(--border-color); }
         thead tr:last-child  th { font-size: 12px; font-weight: 600; padding: 10px; background-color: #f8fafc; border-bottom: 2px solid var(--border-color); }
@@ -2637,6 +2639,26 @@ const items = [...entry.items].sort((a,b) => {
             (miss.length ? ` · ⚠️ 시트 없음: ${miss.join(' / ')}` : '') +
             ` · 브랜드/유형: ${gradeMeta.type_source || ''}`;
     }
+    /* 표 위쪽 가로 스크롤 바 — 아래 스크롤 바와 서로 연동 (모든 탭의 표) */
+    function attachTopScroll(container) {
+        if (container.previousElementSibling?.classList.contains('top-scroll')) return;
+        const top = document.createElement('div'); top.className = 'top-scroll';
+        const inner = document.createElement('div'); top.appendChild(inner);
+        container.parentNode.insertBefore(top, container);
+        const cs = getComputedStyle(container);
+        top.style.marginLeft = cs.paddingLeft; top.style.marginRight = cs.paddingRight;
+        const sync = () => {
+            const over = container.scrollWidth > container.clientWidth + 1;
+            top.style.display = over ? '' : 'none';
+            inner.style.width = (container.scrollWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight)) + 'px';
+            top.scrollLeft = container.scrollLeft;
+        };
+        const ro = new ResizeObserver(sync);
+        ro.observe(container); container.querySelectorAll('table').forEach(t => ro.observe(t));
+        top.addEventListener('scroll', () => { if (container.scrollLeft !== top.scrollLeft) container.scrollLeft = top.scrollLeft; });
+        container.addEventListener('scroll', () => { if (top.scrollLeft !== container.scrollLeft) top.scrollLeft = container.scrollLeft; });
+    }
+    document.querySelectorAll('.table-container').forEach(attachTopScroll);
 </script>
 </body>
 </html>
