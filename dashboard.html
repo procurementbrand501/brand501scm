@@ -288,7 +288,7 @@
     <a class="v2-compare-link" id="legacy-link" href="dashboard_legacy.html" target="_blank" rel="noopener" style="display:none;">↗ 기존 대시보드 열기 (비교용)</a>
     <script>try { if (location.protocol === 'file:') document.getElementById('legacy-link').style.display = ''; } catch (e) {}</script>
     <p>정렬 기준: 마스터 계정 상품라인 -> 통합 제품명 그룹화 순 | 필터링: 재고·판매·국내재고가 모두 0인 품목만 제외 (결품 판매중 SKU는 🚨 배지로 표시)</p>
-    <p id="last-updated" style="margin-top:6px; font-size:12px; opacity:0.75;">최종 갱신: 2026-12-07 16:01</p>
+    <p id="last-updated" style="margin-top:6px; font-size:12px; opacity:0.75;">최종 갱신: 2026-12-07 16:22</p>
     <div style="margin-top:8px; display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
         <label style="font-size:12px; opacity:0.9;">🕐 시점 비교:
             <select id="compare-select" onchange="onCompareChange(this.value)"
@@ -926,7 +926,12 @@
         if (kw) items = items.filter(e => (e.code + ' ' + e.name + ' ' + e.codes.join(' ')).toLowerCase().includes(kw));
         // 부진 재고만: 부진 구분 심각 → 경고 → 유통기한 정보 없음, 같은 구분 안에서는 잔여 유통기한 짧은 순(유통기한 정보 없으면 뒤), 그다음 부진 자산액 큰 순
         const minDays = e => e.lots && e.lots.length ? Math.min(...e.lots.map(l => l.days)) : Infinity;
-        if (slowOnly) items.sort((a, b) => (b.tier - a.tier) || (minDays(a) - minDays(b)) || (b.slowVal - a.slowVal));
+        // 판정 기준을 고른 경우: 유통기한 정보 없음 = 부진 수량 많은 순 / 잔여 13~18개월·12개월 이하 = 그 구간 소진 불가 Lot의 잔여 일수 적은 순
+        const tierMinDays = (e, b) => { const d = e.lots.filter(l => l.i === b && l.risk >= 0.5).map(l => l.days); return d.length ? Math.min(...d) : Infinity; };
+        if (slowOnly && slowTierSel === 1) items.sort((a, b) => (b.slowQty - a.slowQty) || (b.slowVal - a.slowVal));
+        else if (slowOnly && slowTierSel) { const bk = slowTierSel === 3 ? 2 : 1;   // 심각 = 버킷 2(12개월 이하), 경고 = 버킷 1(13~18개월)
+            items.sort((a, b) => (tierMinDays(a, bk) - tierMinDays(b, bk)) || (b.slowVal - a.slowVal)); }
+        else if (slowOnly) items.sort((a, b) => (b.tier - a.tier) || (minDays(a) - minDays(b)) || (b.slowVal - a.slowVal));
         else items.sort((a, b) => (b.stockVal + b.transitVal) - (a.stockVal + a.transitVal));
 
         const n = v => v.toLocaleString();
@@ -971,6 +976,11 @@
                     if (!e.expTier) {
                         const w = [2, 1].find(i => e.exp[i] >= 0.5);
                         return `<span style="color:#64748b;">${w === undefined ? '18개월 초과' : EXP_LABEL[w] + ' · 기한 내 소진'}</span>`;
+                    }
+                    if (slowOnly && (slowTierSel === 2 || slowTierSel === 3)) {   // 기준을 고른 경우: 그 구간 값 + 가장 짧은 잔여
+                        const bk = slowTierSel === 3 ? 2 : 1, md = tierMinDays(e, bk);
+                        return `<span class="slow-badge slow-t${slowTierSel}">${EXP_LABEL[bk]}</span> 소진 불가 ${n(Math.round(e.risk[bk]))}` +
+                            (md !== Infinity ? `<br><span style="color:#64748b;font-size:11px;">최단 잔여 ${md < 0 ? '만료' : md + '일'}</span>` : '');
                     }
                     const i = EXP_TIER.indexOf(e.expTier);
                     return `<span class="slow-badge slow-t${e.expTier}">${EXP_LABEL[i]}</span> 소진 불가 ${n(Math.round(e.risk[i]))}`;
