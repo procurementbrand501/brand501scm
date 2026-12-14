@@ -509,8 +509,21 @@ def read_transit_data(file_path):
     return res_df.groupby('품목코드', as_index=False).sum(numeric_only=True)
 
 
-def parse_transit_schedule(file_path, year=2026):
-    """ETA 파일에서 SKU별 입고 일정 [{region, mode, date, qty}] 추출"""
+def parse_transit_schedule(file_path, year=None):
+    """ETA 파일에서 SKU별 입고 일정 [{region, mode, date, qty}] 추출
+
+    헤더 날짜 '(M/D)'에는 연도가 없으므로, year를 안 주면 오늘 기준으로 연도를 정함:
+    오늘 기준 -5개월 ~ +6개월 안에 들도록 (예: 12월에 보는 '(1/4)' = 내년 1월 4일,
+    1월에 보는 '(11/27)' = 작년 11월 27일 — 지연 입고분)."""
+    today_ = datetime.now().date()
+
+    def eta_year(month):
+        if year is not None:
+            return year
+        d = (month - today_.month) % 12
+        if d > 6:
+            d -= 12
+        return today_.year + (today_.month - 1 + d) // 12
     if not os.path.exists(file_path):
         print(f"   > ⚠️ ETA 파일 없음: {file_path}")
         return {}
@@ -574,7 +587,7 @@ def parse_transit_schedule(file_path, year=2026):
                 month = int(m.group(1))
                 day = int(m.group(2))
                 try:
-                    eta_date = datetime(year, month, day).date()
+                    eta_date = datetime(eta_year(month), month, day).date()
                     date_cols.append((i, eta_date, h_str.strip()))
                 except ValueError:
                     broken_cols.append(h_str.strip())  # 존재하지 않는 날짜 (예: 7/32)
@@ -2439,7 +2452,7 @@ def run_dashboard_generator():
     transit_df = read_transit_data(excel_transit)
 
     print("🔄 [5/7] ETA(현지 입고 일정) 파일 파싱 중 (US/UK 항공·해상)...")
-    eta_schedule = parse_transit_schedule(excel_transit, year=2026)
+    eta_schedule = parse_transit_schedule(excel_transit)
 
     print("🔄 [5.5/7] 국내 메인창고 입고 스케줄 파싱 중...")
     domestic_inbound = parse_domestic_inbound(excel_inbound)
