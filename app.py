@@ -2788,7 +2788,8 @@ def run_dashboard_generator():
             schedules = []
             for sku in group['품목코드'].astype(str).str.strip().str.upper().unique():
                 if sku in eta_schedule:
-                    schedules.extend(eta_schedule[sku])
+                    # code: 통합 제품명에 다른 코드(예: 유럽용 EUMX*) 물량이 섞이므로 화면에 출처 표시
+                    schedules.extend({**ev, 'code': sku} for ev in eta_schedule[sku])
             if schedules:
                 waterfall_map[unified_name] = schedules
     print(f"   > 워터폴 데이터: {len(waterfall_map)}개 통합 제품명에 입고 일정 매핑")

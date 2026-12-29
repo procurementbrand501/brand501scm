@@ -1725,6 +1725,11 @@
     ══════════════════════════════════════════ */
     let currentModalRow = null;
 
+    // ETA 미정 이벤트 1건 표시: '🚢 해상14차(TBD) EUMX174_V01 49,920개'
+    function tbdEventText(s) {
+        return `${s.mode==='air'?'✈️':'🚢'} ${s.label||'(차수 미상)'} ${s.code ? s.code + ' ' : ''}${s.qty.toLocaleString()}개`;
+    }
+
     function openWaterfallModal(unifiedName) {
         const row = groupedData.find(r => (r['통합 제품명']||'') === unifiedName);
         if (!row) { alert('데이터를 찾을 수 없습니다: ' + unifiedName); return; }
@@ -1746,9 +1751,12 @@
         const ukSeaCnt = schedules.filter(s => s.region==='uk'&&s.mode==='sea').length;
         const euAirCnt = schedules.filter(s => s.region==='eu'&&s.mode==='air').length;
         const euSeaCnt = schedules.filter(s => s.region==='eu'&&s.mode==='sea').length;
-        const tbdQty = tbdEvents.reduce((a, s) => a + s.qty, 0);
+        // 권역을 합쳐 보여주면 선택한 권역 수량으로 오해하므로 권역·차수·품목코드별로 나눠 표시
         const tbdNote = tbdEvents.length
-            ? ` · <span style="color:#b45309;">⚠️ ETA 미정(TBD) ${tbdEvents.length}건 ${tbdQty.toLocaleString()}개</span>`
+            ? `<div style="color:#b45309; margin-top:4px;">⚠️ ETA 미정(TBD): ${['us','uk','eu'].map(r => {
+                const ev = tbdEvents.filter(s => s.region === r);
+                return ev.length ? `<strong>${r.toUpperCase()} ${ev.reduce((a,s)=>a+s.qty,0).toLocaleString()}개</strong> (${ev.map(tbdEventText).join(' · ')})` : '';
+              }).filter(Boolean).join(' / ')}</div>`
             : '';
         document.getElementById('modal-info-bar').innerHTML =
             `<div style="margin-bottom:4px; color:#1e293b; font-weight:600;">${baseInfo}</div>` +
@@ -2278,7 +2286,7 @@
         const tbdHtml = tbdEvents.length ? `
             <div style="background:#fffbeb; border:1px solid #fcd34d; border-radius:8px; padding:10px 14px; margin-bottom:14px; font-size:12px; color:#92400e;">
                 ⚠️ <strong>ETA 미정(TBD) 이동중 재고 ${tbdEvents.reduce((a,s)=>a+s.qty,0).toLocaleString()}개</strong>
-                — ${tbdEvents.map(s => `${s.mode==='air'?'✈️':'🚢'} ${s.label||'(차수 미상)'} ${s.qty.toLocaleString()}개`).join(' · ')}
+                — ${tbdEvents.map(tbdEventText).join(' · ')}
                 · 입고 일정이 확정되지 않아 아래 워터폴 잔여재고에는 반영되지 않음
             </div>` : '';
 
