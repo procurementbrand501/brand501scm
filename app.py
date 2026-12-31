@@ -311,9 +311,41 @@ def _find_daily_layout(df_raw):
     return date_cols, code_row, code_col
 
 
-def parse_daily_sales(file_path):
-    """판매 파일의 최신 2개 월 시트('26년 7월' 형식)에서 SKU별 일자별 판매량(소계) 추출.
-    반환: {품목코드: {date: qty}}. 월 경계를 넘는 28일 롤링 평균 계산을 위해 두 달치를 합친다.
+def _channel_cols(df_raw, code_row, date_cols):
+    """일자별 '소계' 컬럼 → 그 오른쪽 채널 컬럼들(다음 '소계' 직전까지)."""
+    out = {}
+    for ci, _d in date_cols:
+        cols = []
+        for j in range(ci + 1, min(ci + 9, df_raw.shape[1])):
+            h = str(df_raw.iat[code_row, j]).strip()
+            if h in ('소계', 'nan', ''):
+                break
+            cols.append(j)
+        out[ci] = cols
+    return out
+
+
+def _day_qty(df_raw, r, ci, channel_cols=None):
+    """그 날 소계. channel_cols를 주면 소계가 0일 때 채널별 합계로 대신함
+    (일본 파일은 2026년 7월부터 22일 이후 소계 칸에 수식 대신 숫자 0이 들어 있음 — 2026-12-31)."""
+    q = parse_int(df_raw.iat[r, ci])
+    if not q and channel_cols:
+        q = sum(parse_int(df_raw.iat[r, j]) for j in channel_cols.get(ci, []))
+    return q
+
+
+def region_valid_days(daily_map):
+    """판매가 입력된 날짜 집합 (권역 전체 판매가 0인 날 = 아직 입력 안 된 날로 봄)."""
+    tot = {}
+    for d in daily_map.values():
+        for dt, q in d.items():
+            tot[dt] = tot.get(dt, 0) + q
+    return {dt for dt, q in tot.items() if q > 0}
+
+
+def parse_daily_sales(file_path, fill_zero_subtotal=False):
+    """판매 파일의 최신 3개 월 시트('26년 7월' 형식, 미래 월 제외)에서 SKU별 일자별 판매량(소계) 추출.
+    반환: {품목코드: {date: qty}}. 28일 평균과 신제품(첫 판매 28일 이내) 판정에 필요한 기간을 확보하려고 세 달치를 합친다.
     """
     if not os.path.exists(file_path):
         return {}
@@ -327,10 +359,12 @@ def parse_daily_sales(file_path):
         m = re.match(r'(\d{2})년\s*(\d{1,2})월$', str(s).strip())
         if m:
             monthly_sheets.append((2000 + int(m.group(1)), int(m.group(2)), s))
+    now = datetime.now()
+    monthly_sheets = [x for x in monthly_sheets if (x[0], x[1]) <= (now.year, now.month)]
     monthly_sheets.sort(reverse=True)
 
     result = {}
-    for year, month, sheet in monthly_sheets[:2]:
+    for year, month, sheet in monthly_sheets[:3]:
         try:
             df_raw = pd.read_excel(file_path, sheet_name=sheet, header=None)
         except Exception:
@@ -339,6 +373,9 @@ def parse_daily_sales(file_path):
         if not date_cols or code_col is None:
             print(f"   > ⚠️ '{sheet}' 일자별 컬럼 탐색 실패 — 이 시트는 건너뜀")
             continue
+        # 날짜 머리글이 다른 달로 적힌 컬럼은 제외 (이중 합산 방지)
+        date_cols = [(ci, d) for ci, d in date_cols if (d.year, d.month) == (year, month)]
+        ch_cols = _channel_cols(df_raw, code_row, date_cols) if fill_zero_subtotal else None
         for r in range(code_row + 1, len(df_raw)):
             code = df_raw.iat[r, code_col]
             if pd.isna(code):
@@ -350,41 +387,55 @@ def parse_daily_sales(file_path):
             for ci, d in date_cols:
                 if ci >= df_raw.shape[1]:
                     continue
-                qty = parse_int(df_raw.iat[r, ci])
+                qty = _day_qty(df_raw, r, ci, ch_cols)
                 if qty:
                     entry[d] = entry.get(d, 0) + qty
     return result
 
 
-def summarize_sales_28d(daily_map, region_prefix, today=None):
-    """일자별 판매에서 '어제까지' 기준 다중 윈도우(7/14/28일) 평균 중 최댓값을 일판매로 산출.
-    - 28일 단일 평균은 판매가 막 시작된 SKU(결품 후 재개, 신규 수요)를 과소평가해서
-      항공 긴급을 늦게 감지하는 문제가 있었음 (2026-07-15). max 방식이라 보수적(재고 여유 방향).
-    - 어떤 윈도우가 채택됐는지 {r}_sales_window(7/14/28)로 함께 반환 — 셀 툴팁 표시용.
+NEW_PRODUCT_DAYS = 28                    # 첫 판매 후 이 일수까지는 신제품 방식(최댓값)
+SALES_WEIGHTS = {7: 0.5, 14: 0.3, 28: 0.2}   # 그 외 제품의 일판매 가중치
+
+
+def summarize_sales_28d(daily_map, region_prefix, today=None, valid_days=None):
+    """일자별 판매에서 '어제까지' 7/14/28일 평균으로 예측 일판매를 산출 (2026-12-31 변경).
+    - 일반 제품: 7일 평균×50% + 14일 평균×30% + 28일 평균×20% (과거 시점 시뮬레이션에서 최댓값 방식보다 오차가 작았음)
+    - 신제품(첫 판매 후 28일 이내, 또는 최근 세 달 안에 판매를 다시 시작): 7/14/28일 평균 중 최댓값
+      (출시 전 0이 섞여 가중 평균이 크게 낮아지는 것 방지)
+    - 권역 전체 판매가 0인 날은 아직 입력 안 된 날로 보고 평균에서 제외
+    - {r}_sales_window: 0 = 가중 평균, 7/14/28 = 신제품에서 채택된 기간 (셀 툴팁 표시용)
     급증 감지: 최근 3일 평균이 max(10, 28일 평균×2) 이상이면 spike 플래그.
     반환 DataFrame: 품목코드 / {r}_sales / {r}_sales_window / {r}_last7(list) / {r}_spike(bool)
     """
     today = today or datetime.now().date()
-    start = today - timedelta(days=28)
+    if valid_days is None:
+        valid_days = region_valid_days(daily_map)
+    days28 = [today - timedelta(days=28 - i) for i in range(28)]
+
+    def mean(dates, n):
+        ds = [d for d in days28[-n:] if d in valid_days]
+        return sum(dates.get(d, 0) for d in ds) / len(ds) if ds else None
+
     rows = []
     for code, dates in daily_map.items():
-        window = [dates.get(start + timedelta(days=i), 0) for i in range(28)]
-        avg28 = sum(window) / 28
-        avg14 = sum(window[-14:]) / 14
-        avg7 = sum(window[-7:]) / 7
-        # 동률이면 긴 윈도우 우선 (수치가 안정적이고, 툴팁에 '급증 반영'으로 오해되지 않도록)
-        best_avg, best_window = avg28, 28
-        if avg14 > best_avg:
-            best_avg, best_window = avg14, 14
-        if avg7 > best_avg:
-            best_avg, best_window = avg7, 7
-        recent3 = sum(window[-3:]) / 3
-        spike = recent3 >= max(10, 2 * avg28)
+        avg28 = mean(dates, 28) or 0
+        avg14 = mean(dates, 14)
+        avg14 = avg28 if avg14 is None else avg14   # 그 기간이 전부 미입력이면 더 긴 기간 평균 사용
+        avg7 = mean(dates, 7)
+        avg7 = avg14 if avg7 is None else avg7
+        sold = [d for d, q in dates.items() if q > 0 and d < today]
+        if sold and (today - min(sold)).days <= NEW_PRODUCT_DAYS:
+            # 동률이면 긴 기간 우선
+            sales, window = max((avg28, 28), (avg14, 14), (avg7, 7))
+        else:
+            sales = avg7 * SALES_WEIGHTS[7] + avg14 * SALES_WEIGHTS[14] + avg28 * SALES_WEIGHTS[28]
+            window = 0
+        spike = (mean(dates, 3) or 0) >= max(10, 2 * avg28)
         rows.append({
             '품목코드': code,
-            f'{region_prefix}_sales': int(round(best_avg)),
-            f'{region_prefix}_sales_window': best_window,
-            f'{region_prefix}_last7': window[-7:],
+            f'{region_prefix}_sales': int(round(sales)),
+            f'{region_prefix}_sales_window': window,
+            f'{region_prefix}_last7': [dates.get(d, 0) for d in days28[-7:]],
             f'{region_prefix}_spike': bool(spike),
         })
     return pd.DataFrame(rows)
@@ -423,7 +474,7 @@ def build_group_sales(merged, region_daily, group_col='통합 제품명'):
             for dt, q in d.items():
                 entry[dt] = entry.get(dt, 0) + q
         if group_daily:
-            out[r] = summarize_sales_28d(group_daily, r).rename(columns={'품목코드': group_col})
+            out[r] = summarize_sales_28d(group_daily, r, valid_days=region_valid_days(dmap)).rename(columns={'품목코드': group_col})
     return out
 
 
@@ -462,12 +513,17 @@ def read_sales_rolling(file_path, region_prefix):
     """일자별 파싱 기반 28일 롤링 평균으로 일판매 산출. 파싱 실패 시 기존 '당월 일평균' 방식으로 폴백.
     반환: (DataFrame, daily_map) — daily_map은 모달의 일별 추이 차트용.
     """
-    daily_map = parse_daily_sales(file_path)
+    daily_map = parse_daily_sales(file_path, fill_zero_subtotal=(region_prefix == 'jp'))
     if not daily_map:
         print(f"   > ⚠️ {region_prefix.upper()}: 일자별 파싱 실패 → 기존 '당월 일평균' 컬럼으로 폴백")
         return read_and_summarize_sales(file_path, region_prefix), {}
 
     df_new = summarize_sales_28d(daily_map, region_prefix)
+    valid, today = region_valid_days(daily_map), datetime.now().date()
+    empty_days = [d for d in (today - timedelta(days=i) for i in range(28, 0, -1)) if d not in valid]
+    if empty_days:
+        print(f"   > ⚠️ {region_prefix.upper()}: 최근 28일 중 판매 미입력 {len(empty_days)}일 — 평균에서 제외 "
+              f"({', '.join(f'{d.month}/{d.day}' for d in empty_days)})")
 
     # 검증 로그: 기존 당월 일평균 방식과 비교 (둘 다 판매가 있는 SKU 기준)
     df_old = read_and_summarize_sales(file_path, region_prefix).rename(
@@ -476,10 +532,10 @@ def read_sales_rolling(file_path, region_prefix):
     both = cmp[(cmp[f'{region_prefix}_sales'] > 0) & (cmp['_old_sales'] > 0)]
     if len(both) > 0:
         ratio = (both[f'{region_prefix}_sales'] / both['_old_sales']).mean()
-        print(f"   > {region_prefix.upper()}: 28일 롤링 {len(df_new)}개 SKU 산출 "
+        print(f"   > {region_prefix.upper()}: 일판매 {len(df_new)}개 SKU 산출 "
               f"(기존 당월 일평균 대비 평균 비율 {ratio:.2f}, 비교 가능 {len(both)}개)")
     else:
-        print(f"   > {region_prefix.upper()}: 28일 롤링 {len(df_new)}개 SKU 산출 (기존 방식과 비교 가능한 SKU 없음)")
+        print(f"   > {region_prefix.upper()}: 일판매 {len(df_new)}개 SKU 산출 (기존 방식과 비교 가능한 SKU 없음)")
 
     return df_new, daily_map
 
@@ -1213,7 +1269,7 @@ def prev_full_months(n=3, today=None):
     return out
 
 
-def parse_monthly_sales_totals(file_path, months):
+def parse_monthly_sales_totals(file_path, months, fill_zero_subtotal=False):
     """판매 파일의 지정 월 시트('26년 10월' 형식)에서 일자별 소계를 합산해 코드별 월간 판매(출고)량 반환.
     반환: ({품목코드: qty}, [읽은 시트명], [못 찾은 (y,m)])
     일자별 컬럼 탐색은 대시보드 일판매와 같은 _find_daily_layout()을 재사용 (같은 원본·같은 숫자)."""
@@ -1247,6 +1303,7 @@ def parse_monthly_sales_totals(file_path, months):
         # 시트에 다른 달 날짜 컬럼이 섞여 있어도 해당 월 날짜만 합산
         date_cols = [(ci, d) for ci, d in date_cols if (d.year, d.month) == ym]
         used.append(sheet)
+        ch_cols = _channel_cols(df_raw, code_row, date_cols) if fill_zero_subtotal else None
         for r in range(code_row + 1, len(df_raw)):
             code = df_raw.iat[r, code_col]
             if pd.isna(code):
@@ -1256,7 +1313,7 @@ def parse_monthly_sales_totals(file_path, months):
                 continue
             for ci, _d in date_cols:
                 if ci < df_raw.shape[1]:
-                    q = parse_int(df_raw.iat[r, ci])
+                    q = _day_qty(df_raw, r, ci, ch_cols)
                     if q:
                         totals[code] = totals.get(code, 0) + q
     return totals, used, missing
@@ -1759,7 +1816,7 @@ def _inject_extra_region_rows(json_tab1, json_tab2, master_df, extra_stock, grou
 
 
 PAST_REGIONS = ['us', 'uk', 'eu', 'jp']
-LEDGER_SALES_REGIONS = ('us', 'uk')   # 지난 실적 주판매를 수불부 출고(총합 − fake)로 보는 권역 — 나머지는 판매 파일
+LEDGER_SALES_REGIONS = ()   # 지난 실적 주판매를 수불부 출고로 볼 권역 — 2026-12-31부터 전 권역 판매 파일 (수불부에는 FBA·FBT 재고이동이 섞이고 그 창고의 고객 판매는 빠짐)
 
 
 def past_week_ranges(today=None):
@@ -1839,8 +1896,7 @@ def _load_snapshot_stock(dates, snap_dir="snapshots"):
 def attach_past_weeks(json_tab1, json_tab2, master_df, region_daily, today=None):
     """워터폴 위쪽에 보여줄 '지난달 1일 ~ 어제' 주차별 실적을 행마다 부착 (2026-11-20).
     행 필드 {r}_past = [[주판매, seeding, 기초재고, 기말재고], ...] (meta weeks 순서, 모르는 값은 None).
-    - 주판매: US/UK = 수불부 출고(총합 − fake, 주간 파일 우선·없으면 월 파일 일할), EU/JP = 판매 파일 일자별 실적
-      (층별화 등급과 같은 기준, 2026-11-20). 통합 제품명은 멤버 코드 합산
+    - 주판매: 전 권역 판매 파일 일자별 실적 (예측 일판매와 같은 기준, 2026-12-31 변경). 통합 제품명은 멤버 코드 합산
     - seeding: 수불부 fake (주 단위 파일 우선, 없으면 월 파일 일할) — US/UK만
     - 재고: 그 주 첫날(없으면 그 주 안의 가장 이른 날) 동결본의 창고재고, 기말 = 다음 주 기초 (마지막 주는 현재 재고)"""
     today = today or datetime.now().date()
@@ -1860,6 +1916,11 @@ def attach_past_weeks(json_tab1, json_tab2, master_df, region_daily, today=None)
         ds = [d for dm in (region_daily.get(rg) or {}).values() for d in dm]
         if ds:
             sales_range[rg] = (min(ds), max(ds))
+    # 주차별로 판매가 입력된 일수 (미입력일 표시·일판매 분모용)
+    sales_days = {}
+    for rg in PAST_REGIONS:
+        valid = region_valid_days(region_daily.get(rg) or {})
+        sales_days[rg] = [sum(1 for k in range((b - a).days + 1) if a + timedelta(days=k) in valid) for a, b in weeks]
 
     code2group = {}
     if master_df is not None and '통합 제품명' in master_df.columns:
@@ -1900,7 +1961,7 @@ def attach_past_weeks(json_tab1, json_tab2, master_df, region_daily, today=None)
                     sales = int(round(week_sum(sdaily, a, b))) if has_src else None
                 else:
                     rng = sales_range.get(rg)
-                    sales = week_sum(sdaily, a, b) if rng and a >= rng[0] else None
+                    sales = week_sum(sdaily, a, b) if rng and sales_days[rg][i] else None
                 sd = int(round(week_sum(fdaily, a, b))) if has_src else None
                 op = (snaps.get(snap_day[i]) or {}).get(tab_key, {}).get(key, {}).get(rg) if snap_day[i] else None
                 if i + 1 < len(weeks):
@@ -1934,6 +1995,7 @@ def attach_past_weeks(json_tab1, json_tab2, master_df, region_daily, today=None)
             "ledger_sales_regions": list(LEDGER_SALES_REGIONS),
             "snap_days": [d.isoformat() if d else None for d in snap_day],
             "seed_src": src_meta,
+            "sales_days": sales_days,
             "sales_range": {rg: [a.isoformat(), b.isoformat()] for rg, (a, b) in sales_range.items()}}
     print(f"   > 지난 실적(워터폴): {weeks[0][0]} ~ {weeks[-1][1]} {len(weeks)}개 주차, "
           f"재고 스냅샷 {sum(1 for d in snap_day if d)}/{len(weeks)}주, seeding 권역 {', '.join(r.upper() for r in src_meta) or '-'}")
@@ -1958,7 +2020,7 @@ def enrich_v2_fields(json_tab1, json_tab2, master_df, sales_files, excluded_code
         need_sales = [ym for ym in months if (region, ym) not in ledger]
         if need_sales:
             for ym in need_sales:
-                t, _used, miss = parse_monthly_sales_totals(path, [ym])
+                t, _used, miss = parse_monthly_sales_totals(path, [ym], fill_zero_subtotal=(region == 'jp'))
                 sales_totals_by_month[ym] = t
                 if miss:
                     missing_all.setdefault(region, []).append(f"{ym[0]}-{ym[1]:02d}")
@@ -2069,13 +2131,13 @@ def enrich_v2_fields(json_tab1, json_tab2, master_df, sales_files, excluded_code
             for dt, q in d.items():
                 e[dt] = e.get(dt, 0) + q
         if gd:
-            for rec in summarize_sales_28d(gd, 'jp').to_dict('records'):
+            for rec in summarize_sales_28d(gd, 'jp', valid_days=region_valid_days(jp_daily)).to_dict('records'):
                 jp_group[rec['품목코드']] = rec
     elif jp_code:   # 일자별 파싱 실패(당월 일평균 폴백) → 코드 합산
         for c, rec in jp_code.items():
             g = code2group.get(c)
             if g:
-                acc = jp_group.setdefault(g, {'jp_sales': 0, 'jp_sales_window': 28, 'jp_last7': [0] * 7, 'jp_spike': False})
+                acc = jp_group.setdefault(g, {'jp_sales': 0, 'jp_sales_window': 0, 'jp_last7': [0] * 7, 'jp_spike': False})
                 acc['jp_sales'] += int(rec.get('jp_sales', 0) or 0)
 
     # 일본에서 팔리는데 재고가 0이라 행이 없는 코드/그룹도 표시 (결품 판매중 — US/UK/EU와 같은 규칙)
@@ -2144,7 +2206,7 @@ def enrich_v2_fields(json_tab1, json_tab2, master_df, sales_files, excluded_code
         row['jp_air'] = row['jp_sea'] = 0
         row['jp_total'] = int(row.get('jp_stock', 0) or 0)
         row['jp_sales'] = sales
-        row['jp_sales_window'] = int(rec.get('jp_sales_window', 28) or 28)
+        row['jp_sales_window'] = int(rec.get('jp_sales_window', 0) or 0)
         row['jp_last7'] = [int(x) for x in last7] if isinstance(last7, list) else [0] * 7
         row['jp_spike'] = bool(rec.get('jp_spike', False))
         heavy = HEAVY_SAFETY_EXTRA_DAYS if row.get('is_heavy') else 0
@@ -2386,9 +2448,9 @@ def build_json_rows(df):
             "us_spike": bool(row.get('us_spike', False)),
             "uk_spike": bool(row.get('uk_spike', False)),
             "eu_spike": bool(row.get('eu_spike', False)),
-            "us_sales_window": int(row.get('us_sales_window', 28) or 28),
-            "uk_sales_window": int(row.get('uk_sales_window', 28) or 28),
-            "eu_sales_window": int(row.get('eu_sales_window', 28) or 28),
+            "us_sales_window": int(row.get('us_sales_window', 0) or 0),
+            "uk_sales_window": int(row.get('uk_sales_window', 0) or 0),
+            "eu_sales_window": int(row.get('eu_sales_window', 0) or 0),
             "us_last7": [int(x) for x in (row.get('us_last7') if isinstance(row.get('us_last7'), list) else [0]*7)],
             "uk_last7": [int(x) for x in (row.get('uk_last7') if isinstance(row.get('uk_last7'), list) else [0]*7)],
             "eu_last7": [int(x) for x in (row.get('eu_last7') if isinstance(row.get('eu_last7'), list) else [0]*7)],
@@ -2437,7 +2499,7 @@ def run_dashboard_generator():
     print("🔄 [2/7] 통합 재고 파일(일반/FBT/FBA) 읽기 중...")
     stock_df = load_integrated_inventory(file_gen, file_fbt, file_fba)
 
-    print("🔄 [3/7] 국가별 일판매 데이터 추출 중 (28일 롤링 평균)...")
+    print("🔄 [3/7] 국가별 일판매 데이터 추출 중 (7·14·28일 가중 평균)...")
     us_sales_df, us_daily = read_sales_rolling(excel_us_sales, "us")
     uk_sales_df, uk_daily = read_sales_rolling(excel_uk_sales, "uk")
     eu_sales_df, eu_daily = read_sales_rolling(excel_eu_sales, "eu")
@@ -2544,8 +2606,8 @@ def run_dashboard_generator():
         merged[last7_col] = merged[last7_col].apply(lambda v: v if isinstance(v, list) else [0]*7)
         window_col = f'{r}_sales_window'
         if window_col not in merged.columns:
-            merged[window_col] = 28
-        merged[window_col] = merged[window_col].fillna(28).astype(int)
+            merged[window_col] = 0
+        merged[window_col] = merged[window_col].fillna(0).astype(int)
 
     merged['품목코드'] = merged['품목코드'].astype(str).str.strip()
     merged['제품명'] = merged['품목코드'].apply(lambda c: lookup_product_name(c, global_name_dict))
@@ -2708,7 +2770,7 @@ def run_dashboard_generator():
         tab2 = tab2.drop(columns=[c for c in cols if c in tab2.columns])
         tab2 = pd.merge(tab2, gdf, on='통합 제품명', how='left')
         tab2[f'{r}_sales'] = tab2[f'{r}_sales'].fillna(0).astype(int)
-        tab2[f'{r}_sales_window'] = tab2[f'{r}_sales_window'].fillna(28).astype(int)
+        tab2[f'{r}_sales_window'] = tab2[f'{r}_sales_window'].fillna(0).astype(int)
         tab2[f'{r}_spike'] = tab2[f'{r}_spike'].apply(lambda v: bool(v) if pd.notna(v) else False)
         tab2[f'{r}_last7'] = tab2[f'{r}_last7'].apply(lambda v: v if isinstance(v, list) else [0]*7)
 

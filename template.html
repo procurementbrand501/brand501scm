@@ -737,13 +737,13 @@
 
     function makeSalesCell(row, region, tabKey) {
         const sales = row[`${region}_sales`];
-        const win = row[`${region}_sales_window`] || 28;
-        const winNote = win !== 28 ? `일판매 = 최근 ${win}일 평균 채택 (7·14·28일 중 최대 — 최근 판매 증가 반영)` : `일판매 = 최근 28일 평균`;
+        const win = row[`${region}_sales_window`] || 0;   // 0 = 가중 평균, 7/14/28 = 신제품(최댓값)
+        const winNote = win ? `일판매 = 최근 ${win}일 평균 (첫 판매 28일 이내 → 7·14·28일 평균 중 최댓값)` : `일판매 = 7일 평균×50% + 14일 평균×30% + 28일 평균×20%`;
         const dlt = deltaNum(sales, tabKey, row.code, `${region}_sales`);
         if (!row[`${region}_spike`]) {
-            return win !== 28
+            return win
                 ? `<td title="${winNote}"><span style="color:#9d174d;font-weight:600;">${sales.toLocaleString()}<sup style="font-size:9px;">${win}d</sup></span>${dlt}</td>`
-                : `<td>${sales.toLocaleString()}${dlt}</td>`;
+                : `<td title="${winNote}">${sales.toLocaleString()}${dlt}</td>`;
         }
         const last7 = row[`${region}_last7`] || [];
         return `<td title="⚡판매 급증 감지 — 최근 7일: ${last7.join(', ')} · ${winNote}">` +
@@ -1350,8 +1350,26 @@
         });
     }
 
-    let useFcstSales = false;   // 워터폴 일판매 기준: false=실판매(28일 평균), true=포캐스팅(월별 판매예정)
+    let useFcstSales = false;   // 워터폴 일판매 기준: false=실판매(판매 파일 7·14·28일 평균), true=포캐스팅(월별 판매예정)
     let currentWfRegion = 'us';
+
+    /* 예측 일판매 계산 방식 안내 (app.py summarize_sales_28d와 같은 규칙) */
+    function wfMethodText(row, region) {
+        const win = row[`${region}_sales_window`] || 0;
+        return win ? `신제품(첫 판매 28일 이내): 7·14·28일 평균 중 최댓값(${win}일)`
+                   : '7일 평균 50% + 14일 평균 30% + 28일 평균 20%';
+    }
+
+    /* 판매가 입력된 날인지 (권역 전체 판매가 0인 날 = 미입력) */
+    const _validDays = {};
+    function salesValidDays(rk) {
+        if (!_validDays[rk]) {
+            const v = Array(28).fill(false);
+            Object.values(dailySalesData).forEach(e => (e[rk] || []).forEach((q, i) => { if (q > 0) v[i] = true; }));
+            _validDays[rk] = v;
+        }
+        return _validDays[rk];
+    }
 
     function toggleFcstSales(checked) {
         useFcstSales = checked;
@@ -1374,7 +1392,7 @@
                 </label>
                 ${useFcstSales
                     ? `<span style="font-size:11px; color:#7c3aed;">잔여재고를 포캐스팅 일판매 기준으로 계산 중 · 당월은 실판매 그대로 사용 · 판매예정 없는 월은 가장 가까운 월 값</span>`
-                    : (hasFcst ? `<span style="font-size:11px; color:#94a3b8;">잔여재고는 실판매(최근 28일 평균) 기준 — 포캐스팅 일판매는 비교용으로만 표시 중</span>` : `<span style="font-size:11px; color:#94a3b8;">포캐스팅 데이터 없음 — 실판매 기준만 표시</span>`)}
+                    : (hasFcst ? `<span style="font-size:11px; color:#94a3b8;">잔여재고는 판매 파일 기준 · ${wfMethodText(currentModalRow, region)} — 포캐스팅 일판매는 비교용으로만 표시 중</span>` : `<span style="font-size:11px; color:#94a3b8;">포캐스팅 데이터 없음 — 실판매 기준만 표시</span>`)}
             </div>`;
 
         const rows = buildWaterfall(currentModalRow, region, useFcstSales);
@@ -1469,8 +1487,10 @@
         let summary = '<div style="display:flex; gap:20px; flex-wrap:wrap; margin-bottom:14px;">';
         regions.forEach(r => {
             const s = entry[r.key] || [];
-            const avg28 = s.length ? (s.reduce((a,b)=>a+b,0) / 28) : 0;
-            const recent3 = s.length ? (s.slice(-3).reduce((a,b)=>a+b,0) / 3) : 0;
+            const ok = salesValidDays(r.key);
+            const avgOf = n => { const c = ok.slice(-n).filter(Boolean).length; return s.length && c ? s.slice(-n).reduce((a,b)=>a+b,0) / c : 0; };
+            const avg28 = avgOf(28);
+            const recent3 = avgOf(3);
             const spiking = recent3 >= Math.max(10, 2 * avg28);
             summary += `
                 <div style="background:#f8fafc; border:1px solid var(--border-color); border-radius:8px; padding:10px 14px;">
@@ -1489,7 +1509,7 @@
             const bars = s.map((v, i) => {
                 const h = Math.max(2, Math.round(v / max * 40));
                 const d = entry.dates[i].slice(5).replace('-', '/');
-                return `<div title="${d}: ${v.toLocaleString()}개" style="flex:1; display:flex; align-items:flex-end;">
+                return `<div title="${d}: ${salesValidDays(r.key)[i] ? v.toLocaleString() + '개' : '판매 미입력'}" style="flex:1; display:flex; align-items:flex-end;">
                     <div style="width:100%; height:${h}px; background:${r.color}; opacity:${v>0?0.85:0.15}; border-radius:2px 2px 0 0;"></div>
                 </div>`;
             }).join('');
@@ -1505,7 +1525,7 @@
         if (!charts) charts = `<div style="padding:14px; text-align:center; color:#64748b; font-size:13px;">전 권역 판매 0</div>`;
 
         cont.innerHTML = summary + charts +
-            `<div style="font-size:11px; color:#94a3b8; margin-top:6px;">막대에 마우스를 올리면 일자별 수량이 표시됩니다. 일판매(대시보드 컬럼)는 이 28일 평균 기준입니다.</div>`;
+            `<div style="font-size:11px; color:#94a3b8; margin-top:6px;">막대에 마우스를 올리면 일자별 수량이 표시됩니다. 대시보드 일판매 = 7일 평균×50% + 14일 평균×30% + 28일 평균×20% (첫 판매 28일 이내는 셋 중 최댓값). 판매가 입력되지 않은 날은 평균에서 뺍니다.</div>`;
     }
 
     /* 국내 입고 예정 렌더 */
