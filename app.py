@@ -2838,7 +2838,8 @@ def run_dashboard_generator():
                 {'us': excel_us_sales, 'uk': excel_uk_sales, 'eu': excel_eu_sales, 'jp': excel_jp_sales},
                 excluded_codes, unreg_rows=unreg_rows, jp_sales_df=jp_sales_df, jp_daily=jp_daily)
             # 워터폴 'PLT 보충 필요' 표시용: 통합 제품명(대표코드) 자신의 파렛트당 수량 (구코드 값으로 추정하지 않음)
-            for row in json_tab2_v2:
+            # 개별 코드(부킹 관리)도 같은 표에서 다시 채움 — 새 권역 재고만 있어 v2에서 추가된 행은 0으로 들어오기 때문
+            for row in json_tab1_v2 + json_tab2_v2:
                 row['pallet_units'] = int(pallet_map.get(str(row.get('code', '')).strip().upper(), 0))
             print(f"   > 기간 {grade_meta['months'][0]} ~ {grade_meta['months'][-1]}, "
                   f"전제품 판매 {grade_meta['total_qty']:,}개 | 개별코드 {grade_meta['count_tab1']} | 통합제품명 {grade_meta['count_tab2']}")
@@ -2933,6 +2934,11 @@ def run_dashboard_generator():
         "b2b_matched_count": len(b2b_map)
     }
 
+    # 리뉴얼은 추가된 행까지 포함해 미매칭 코드를 다시 셈
+    unmatched_v2 = [r['code'] for r in json_tab1_v2 if not r.get('pallet_units')]
+    pallet_meta_v2 = dict(pallet_meta, matched_count=len(json_tab1_v2) - len(unmatched_v2),
+                          unmatched_count=len(unmatched_v2), unmatched_codes=unmatched_v2)
+
     if not os.path.exists(template_path):
         print("❌ template.html 파일이 없습니다.")
         return
@@ -2985,6 +2991,7 @@ def run_dashboard_generator():
             render("template_v2.html", output_path, overrides=[
                 ("__DATA_FROM_PYTHON__", json.dumps(json_tab1_v2, ensure_ascii=False)),
                 ("__GROUPED_DATA_FROM_PYTHON__", json.dumps(json_tab2_v2, ensure_ascii=False)),
+                ("__PALLET_META_FROM_PYTHON__", json.dumps(pallet_meta_v2, ensure_ascii=False)),
             ])
             print(f"🎉 리뉴얼 대시보드 → '{output_path}' 생성 완료! (기존 화면: dashboard_legacy.html)")
         except Exception as e:
