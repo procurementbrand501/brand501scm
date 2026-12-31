@@ -1902,6 +1902,94 @@ def _load_snapshot_stock(dates, snap_dir="snapshots"):
     return out
 
 
+REGION_ONLY_PREFIX = {'eu': 'EUMX', 'jp': 'JPMX'}   # 권역 전용 상품코드 접두사
+# 품목 번호가 달라도 같은 제품인 짝 (전용 코드 → 글로벌 코드). 일본은 '필 샷' 이름을 못 써서 '필링 샷'으로 표기 (2026-12-31 사용자 확인)
+REGION_SAME_PRODUCT = {'JPMX003_V02': 'GLMX156'}
+
+
+def build_region_merge(json_tab2, master_df, region_daily, excluded_codes):
+    """EU·JP 권역만 볼 때 글로벌 코드(GLMX/NGMX) 통합 제품명을 같은 제품의 권역 전용 코드(EUMX/JPMX) 아래로 묶기 위한 데이터.
+    같은 제품 = 품목 번호가 같음 (EUMX174_V01 ↔ GLMX174). 단 입수(36개입 vs 72개입)가 다르면 다른 제품으로 보고 묶지 않음.
+    일판매는 멤버 코드의 일자별 판매를 합산한 뒤 다시 계산 (build_group_sales와 같은 이유). 나머지 수량 합산은 화면에서 함.
+    반환: ({region: [{parent, members, over}]}, 입수가 달라 제외한 (전용, 글로벌) 목록)"""
+    rows = {str(r.get('통합 제품명', '')): r for r in json_tab2}
+    members = {}
+    if master_df is not None and '통합 제품명' in master_df.columns:
+        seen = set()
+        for _, r in master_df.dropna(subset=['품목코드']).iterrows():
+            g = str(r.get('통합 제품명', '') or '').strip()
+            for code in str(r['품목코드']).split(','):
+                code = code.strip().upper()
+                if code and code not in seen and g and g.lower() != 'nan':
+                    seen.add(code)
+                    if code not in excluded_codes:
+                        members.setdefault(g, []).append(code)
+
+    def number(code):
+        m = re.match(r'[A-Z]+0*(\d+)', code)
+        return m.group(1) if m else None
+
+    def pack(name):
+        return set(re.findall(r'(\d+)\s*(?:개입|매입|개|매|ea)', name, flags=re.I))
+
+    def plain(name):
+        return re.sub(r'\(.*?\)|_.*$|\s', '', name)
+
+    global_by_no = {}
+    for g in rows:
+        for no in {number(x) for x in members.get(g, []) if x.startswith(('GLMX', 'NGMX'))}:
+            global_by_no.setdefault(no, []).append(g)
+
+    out, skipped = {}, []
+    for region, prefix in REGION_ONLY_PREFIX.items():
+        used, lst = set(), []
+        for parent, prow in rows.items():
+            if not parent.startswith(prefix):
+                continue
+            found = []
+            for no in {number(x) for x in members.get(parent, [parent]) if x.startswith(prefix)}:
+                found += [g for g in global_by_no.get(no, []) if g != parent and g not in used and g not in found]
+            for x in members.get(parent, [parent]):
+                same = REGION_SAME_PRODUCT.get(x)
+                found += [g for g in rows if same and same in members.get(g, []) and g not in used and g not in found]
+            ok = []
+            for g in found:
+                a, b = pack(prow['name']), pack(rows[g]['name'])
+                if a and b and a != b:
+                    skipped.append((parent, g))
+                else:
+                    ok.append(g)
+            if len(ok) > 1:   # 번호가 같은 글로벌 제품이 여럿이면(1.0/2.0) 이름이 같은 것만
+                ok = [g for g in ok if plain(rows[g]['name']) == plain(prow['name'])] or ok
+            if not ok:
+                continue
+            used.update(ok)
+            group = [parent] + ok
+            codes = {x for g in group for x in members.get(g, [g])}
+            heavy = HEAVY_SAFETY_EXTRA_DAYS if any(rows[g].get('is_heavy') for g in group) else 0
+            over = {}
+            for r, base in (('us', US_SAFETY_DAYS), ('uk', 180), ('eu', 180), ('jp', JP_SAFETY_DAYS)):
+                dmap = region_daily.get(r) or {}
+                daily = {}
+                for x in codes:
+                    for dt, q in dmap.get(x, {}).items():
+                        daily[dt] = daily.get(dt, 0) + q
+                if daily:
+                    rec = summarize_sales_28d({parent: daily}, r, valid_days=region_valid_days(dmap)).iloc[0]
+                    sales = int(rec[f'{r}_sales'])
+                    over.update({f'{r}_sales_window': int(rec[f'{r}_sales_window']),
+                                 f'{r}_last7': [int(q) for q in rec[f'{r}_last7']], f'{r}_spike': bool(rec[f'{r}_spike'])})
+                else:   # 일자별 판매 없음(파싱 실패 포함) → 기존 값 합산
+                    sales = sum(int(rows[g].get(f'{r}_sales', 0) or 0) for g in group)
+                total = sum(int(rows[g].get(f'{r}_total', 0) or 0) for g in group)
+                over[f'{r}_sales'] = sales
+                over[f'{r}_safety'] = int(sales * (base + heavy))
+                over[f'{r}_days'] = "여유" if sales <= 0 else str(int(total / sales))
+            lst.append({'parent': parent, 'members': ok, 'over': over})
+        out[region] = lst
+    return out, skipped
+
+
 def attach_past_weeks(json_tab1, json_tab2, master_df, region_daily, today=None):
     """워터폴 위쪽에 보여줄 '지난달 1일 ~ 어제' 주차별 실적을 행마다 부착 (2026-11-20).
     행 필드 {r}_past = [[주판매, seeding, 기초재고, 기말재고], ...] (meta weeks 순서, 모르는 값은 None).
@@ -2952,6 +3040,14 @@ def run_dashboard_generator():
             grade_meta['past'] = attach_past_weeks(json_tab1_v2, json_tab2_v2, master_df, region_daily)
         except Exception as e:
             print(f"   > ⚠️ 지난 실적 계산 실패(빌드에는 영향 없음): {e}")
+        # EU·JP만 선택했을 때 글로벌 코드를 권역 전용 코드 아래로 묶기 — 실패해도 빌드 계속(묶지 않고 표시)
+        try:
+            grade_meta['region_merge'], skipped = build_region_merge(json_tab2_v2, master_df, region_daily, excluded_codes)
+            print("   > 권역 전용 코드로 묶기: " + ', '.join(f"{r.upper()} {len(v)}개" for r, v in grade_meta['region_merge'].items()))
+            if skipped:
+                print("   > ℹ️ 번호는 같지만 입수가 달라 묶지 않음: " + ', '.join(f"{a}↔{b}" for a, b in skipped))
+        except Exception as e:
+            print(f"   > ⚠️ 권역 전용 코드 묶기 실패(빌드에는 영향 없음): {e}")
         # 재고자산액(리뉴얼, 2026-11-30): 개별 코드 → 원가(vat+). 화면이 권역별 보관·이동중 수량 × 원가로 금액 계산
         grade_meta['unit_cost'] = {r['code']: int(product_cost.get(str(r['code']).strip().upper(), 0) or 0)
                                    for r in json_tab1_v2

@@ -147,6 +147,9 @@
         .grade-A  { background:#dbeafe; color:#1e40af; }
         .grade-B  { background:#dcfce7; color:#166534; }
         .grade-C  { background:#f1f5f9; color:#64748b; }
+        .sub-toggle { margin-top:3px; font-size:10px; font-weight:600; color:#4338ca; cursor:pointer; }
+        .sub-toggle:hover { text-decoration:underline; }
+        tr.sub-row td { background:#f8fafc !important; color:#64748b; font-size:11.5px; }
         .cat-cell { font-size:11.5px; color:#475569; white-space:nowrap; }
         /* 정보 열이 4개 늘어나 좁은 화면에서 코드/제품명이 세로로 깨지지 않도록 최소 폭 확보 (가로 스크롤) */
         #scmTable1 td.col-code, #scmTable2 td.col-code,
@@ -1056,15 +1059,24 @@
 
     function pastVal(tabKey, code, field) {
         if (!compareDate) return undefined;
-        const snap = snapshotHistory[tabKey] && snapshotHistory[tabKey][compareDate];
+        const snapTab = snapshotHistory[tabKey === 'tab2m' ? 'tab2' : tabKey];
+        const snap = snapTab && snapTab[compareDate];
         if (!snap) return undefined;
-        const row = snap[String(code)];
-        return row ? row[field] : undefined;
+        const parts = tabKey === 'tab2m' ? String(code).split('+') : [String(code)];
+        const rows = parts.map(k => snap[k]).filter(Boolean);
+        if (tabKey !== 'tab2m' || !rows.length) return rows.length ? rows[0][field] : undefined;
+        const sum = f => rows.reduce((s, r) => s + (r[f] || 0), 0);
+        if (!field.endsWith('_days')) return rows.some(r => r[field] !== undefined) ? sum(field) : undefined;
+        const rg = field.slice(0, -5);
+        if (!rows.some(r => r[`${rg}_total`] !== undefined)) return undefined;
+        const sales = sum(`${rg}_sales`);
+        return sales > 0 ? String(Math.floor(sum(`${rg}_total`) / sales)) : '여유';
     }
     function isNewSince(tabKey, code) {
         if (!compareDate) return false;
-        const snap = snapshotHistory[tabKey] && snapshotHistory[tabKey][compareDate];
-        return snap ? !(String(code) in snap) : false;
+        const snapTab = snapshotHistory[tabKey === 'tab2m' ? 'tab2' : tabKey];
+        const snap = snapTab && snapTab[compareDate];
+        return snap ? !(tabKey === 'tab2m' ? String(code).split('+') : [String(code)]).some(k => k in snap) : false;
     }
     // 숫자 델타 (총재고, 일판매)
     function deltaNum(cur, tabKey, code, field) {
@@ -1331,7 +1343,7 @@
         const sales = row[`${region}_sales`];
         const win = row[`${region}_sales_window`] || 0;   // 0 = 가중 평균, 7/14/28 = 신제품(최댓값)
         const winNote = win ? `일판매 = 최근 ${win}일 평균 (첫 판매 28일 이내 → 7·14·28일 평균 중 최댓값)` : `일판매 = 7일 평균×50% + 14일 평균×30% + 28일 평균×20%`;
-        const dlt = deltaNum(sales, tabKey, row.code, `${region}_sales`);
+        const dlt = deltaNum(sales, tabKey, row._parts ? row._parts.map(r => r.code).join('+') : row.code, `${region}_sales`);
         if (!row[`${region}_spike`]) {
             return win
                 ? `<td title="${winNote}"><span style="color:#9d174d;font-weight:600;">${sales.toLocaleString()}<sup style="font-size:9px;">${win}d</sup></span>${dlt}</td>`
@@ -1343,10 +1355,12 @@
     }
 
     function makeRegionCells(row, region, isLast, tabKey) {
+        const dKey = row._parts ? row._parts.map(r => r.code).join('+') : row.code;   // 시점 비교용 키
+        if (row._parts) tabKey = 'tab2m';
         // 마지막 권역(EU)의 회전일 셀에는 권역 경계선을 긋지 않음
         const daysCls = isLast ? '' : ' class="region-boundary"';
-        const totalDelta = deltaNum(row[`${region}_total`], tabKey, row.code, `${region}_total`);
-        const daysDelta = deltaDays(row[`${region}_days`], region, tabKey, row.code, row.is_heavy);
+        const totalDelta = deltaNum(row[`${region}_total`], tabKey, dKey, `${region}_total`);
+        const daysDelta = deltaDays(row[`${region}_days`], region, tabKey, dKey, row.is_heavy);
         return `
             <td>${row[`${region}_stock`].toLocaleString()}</td>
             <td>${row[`${region}_air`].toLocaleString()}</td>
@@ -1378,10 +1392,10 @@
     function makeRow(row, clickableName) {
         const tabKey = clickableName ? 'tab2' : 'tab1';
         const nameHtml = clickableName
-            ? `<td class="text-left clickable-name" title="클릭하여 24주 워터폴 / 국내 입고 예정 보기" onclick="openWaterfallModal('${escapeHtml(row['통합 제품명']||'')}')">${row.name}${makeNameBadges(row)}</td>`
+            ? `<td class="text-left clickable-name" title="클릭하여 24주 워터폴 / 국내 입고 예정 보기" onclick="openWaterfallModal('${escapeHtml(rowKey(row))}')">${row.name}${makeNameBadges(row)}</td>`
             : `<td class="text-left" title="라인: ${row['상품라인']||'미지정'} / 그룹: ${row['통합 제품명']||'미지정'}">${row.name}${makeNameBadges(row)}</td>`;
         return `
-            <td class="font-bold col-code">${row.code}</td>
+            <td class="font-bold col-code">${row.code}${row._parts ? `<div class="sub-toggle" title="누르면 코드별 수치를 펼치거나 접습니다" onclick="toggleSubRows('${escapeHtml(row._key)}')">${openSubs.has(row._key) ? '▼' : '▶'} ${row._parts.slice(1).map(r => r.code).join(', ')}</div>` : ''}</td>
             ${nameHtml}
             <td>${getPlcBadge(row.plc_status)}</td>
             <td>${getGradeBadge(row)}</td>
@@ -1442,17 +1456,115 @@
         });
         return { out, total };
     }
+    /* ══════════ EU·JP만 선택: 글로벌 코드(GLMX/NGMX)를 권역 전용 코드(EUMX/JPMX) 아래로 묶기 ══════════
+       통합 제품명 보기에서만. 일판매·안전재고·회전일은 app.py build_region_merge가 일자별 판매를 합쳐 다시 계산한 값,
+       재고·이동중·입고 일정·판매예정 등은 여기서 합산. 전체 권역이나 여러 권역을 고르면 기존처럼 따로 표시. */
+    let groupedView = groupedData;
+    let mergedCount = 0;
+    const openSubs = new Set();
+    const _regionViews = {};
+    function rowKey(row) { return row._key || row['통합 제품명'] || ''; }
+    function sumArrays(list) {   // 요소별 합 (전부 없음이면 null)
+        const a = list.filter(Array.isArray);
+        if (!a.length) return null;
+        return a[0].map((v, i) => Array.isArray(v) ? sumArrays(a.map(x => x[i]))
+            : (a.every(x => x[i] === null || x[i] === undefined) ? null : a.reduce((s, x) => s + (x[i] || 0), 0)));
+    }
+    function mergeRows(parts, over, region) {
+        const p = parts[0], out = Object.assign({}, p);
+        const SUM = /^(us|uk|eu|jp|krb2b|hk|tw|sg|ca|au|mx|cn)_(stock|air|sea|total|value|seed_daily)$|^(stock_value|kr_stock|b2b_qty)$/;
+        new Set(parts.flatMap(r => Object.keys(r))).forEach(k => {
+            if (SUM.test(k)) out[k] = parts.reduce((s, r) => s + (r[k] || 0), 0);
+            else if (/_past$/.test(k)) out[k] = sumArrays(parts.map(r => r[k]));
+        });
+        out.fcst = {};
+        parts.forEach(r => Object.entries(r.fcst || {}).forEach(([m, v]) => {
+            const o = out.fcst[m] || (out.fcst[m] = {});
+            Object.entries(v).forEach(([rg, q]) => { o[rg] = (o[rg] || 0) + q; });
+        }));
+        out.is_heavy = parts.some(r => r.is_heavy);
+        const plc = parts.map(r => r.plc_status);
+        out.plc_status = plc.includes('운영') ? '운영' : plc.includes('단종') ? '단종' : '정보없음';
+        Object.assign(out, over);
+        const keys = parts.map(r => r['통합 제품명']);
+        out._key = `${keys[0]}|${region}`;
+        out._parts = parts;
+        // 모달용 데이터도 같은 키로 합쳐서 등록
+        const ev = keys.flatMap(k => waterfallData[k] || []);
+        if (ev.length) waterfallData[out._key] = ev;
+        const inb = keys.map(k => inboundData[k]).filter(Boolean);
+        if (inb.length) {
+            const m = new Map();
+            inb.forEach(e => e.items.forEach(it => {
+                const id = it.month + '|' + it.week;
+                if (m.has(id)) m.get(id).qty += it.qty; else m.set(id, Object.assign({}, it));
+            }));
+            inboundData[out._key] = { total: inb.reduce((s, e) => s + e.total, 0), items: [...m.values()] };
+        }
+        const ds = keys.map(k => dailySalesData[k]).filter(Boolean);
+        if (ds.length) {
+            const e = { dates: ds[0].dates };
+            ['us', 'uk', 'eu', 'jp'].forEach(rg => { e[rg] = sumArrays(ds.map(d => d[rg])) || Array(28).fill(0); });
+            dailySalesData[out._key] = e;
+        }
+        return out;
+    }
+    function updateGroupedView() {
+        const region = selectedRegions.length === 1 ? selectedRegions[0] : null;
+        const defs = (region && gradeMeta && gradeMeta.region_merge && gradeMeta.region_merge[region]) || [];
+        mergedCount = defs.length;
+        if (!defs.length) { groupedView = groupedData; return; }
+        if (!_regionViews[region]) {
+            const byKey = new Map(groupedData.map(r => [r['통합 제품명'], r]));
+            const hidden = new Set(), merged = new Map();
+            defs.forEach(d => {
+                const parts = [d.parent, ...d.members].map(k => byKey.get(k)).filter(Boolean);
+                if (parts.length < 2) return;
+                merged.set(d.parent, mergeRows(parts, d.over, region));
+                d.members.forEach(k => hidden.add(k));
+            });
+            _regionViews[region] = groupedData.filter(r => !hidden.has(r['통합 제품명'])).map(r => merged.get(r['통합 제품명']) || r);
+        }
+        groupedView = _regionViews[region];
+    }
+    /* 등급 모수도 묶은 단위로 합산 */
+    function groupedUniverse() {
+        const uni = gradeMeta.universe_tab2;
+        if (groupedView === groupedData) return uni;
+        const out = Object.assign({}, uni);
+        groupedView.forEach(r => {
+            if (!r._parts) return;
+            const ks = r._parts.map(x => x['통합 제품명']);
+            out[ks[0]] = sumArrays(ks.map(k => uni[k])) || [];
+            ks.slice(1).forEach(k => delete out[k]);
+        });
+        return out;
+    }
+    function toggleSubRows(key) {
+        if (openSubs.has(key)) openSubs.delete(key); else openSubs.add(key);
+        applyFilters('2');
+    }
+    function makeSubRow(part) {
+        const tr = document.createElement('tr');
+        tr.className = 'sub-row';
+        tr.innerHTML = `<td class="font-bold col-code">└ ${part.code}</td>
+            <td class="text-left clickable-name" title="이 코드만의 워터폴 보기" onclick="openWaterfallModal('${escapeHtml(rowKey(part))}')">${part.name}</td>
+            <td>${getPlcBadge(part.plc_status)}</td><td></td><td></td><td></td><td class="region-boundary"></td>
+            ${makeAllRegionCells(part, 'tab2')}`;
+        return tr;
+    }
+
     function recomputeGrades() {
         if (!gradeMeta || !gradeMeta.universe_tab1) return;
         const gr = gradeMeta.grade_regions || [];
         const idxs = gr.map((k, i) => selectedRegions.includes(k) ? i : -1).filter(i => i >= 0);
         const r1 = calcGradeMap(gradeMeta.universe_tab1, idxs);
-        const r2 = calcGradeMap(gradeMeta.universe_tab2, idxs);
+        const r2 = calcGradeMap(groupedUniverse(), idxs);
         const empty = { grade: 'C', share: 0, cum: 100, qty: 0 };
         const put = (row, g) => { row.grade = g.grade; row.grade_share = g.share; row.grade_cum = g.cum; row.sales_3m = g.qty; };
         rawData.forEach(row => put(row, r1.out[String(row.code).trim().toUpperCase()] || empty));
-        groupedData.forEach(row => put(row, r2.out[String(row['통합 제품명'] || '')] || empty));
-        gradeState = { regions: idxs.map(i => gr[i]), total: r1.total, c1: countGrades(rawData), c2: countGrades(groupedData) };
+        groupedView.forEach(row => put(row, r2.out[String(row['통합 제품명'] || '')] || empty));
+        gradeState = { regions: idxs.map(i => gr[i]), total: r1.total, c1: countGrades(rawData), c2: countGrades(groupedView) };
     }
 
     function renderRegionBar() {
@@ -1477,7 +1589,8 @@
             : `⚠️ 선택한 권역에 출고 데이터가 없어 전 품목이 C등급으로 표시됩니다 (US/UK/EU 중 하나를 추가하세요)`;
         bar.innerHTML = `<span class="region-bar-label">🌍 권역 선택</span>` +
             `<span class="region-chip all ${all ? 'on' : ''}" onclick="selectAllRegions()">전체 권역</span>` + chips +
-            `<span class="region-bar-hint">${hint}</span>`;
+            `<span class="region-bar-hint">${hint}</span>` +
+            (mergedCount ? `<span class="region-bar-hint">🔗 통합 제품명 보기: 같은 제품의 글로벌 코드(GL/NG)를 ${selectedRegions[0].toUpperCase()} 전용 코드 아래로 묶어 합산 (${mergedCount}개) · 통합코드 아래 ▶를 누르면 코드별로 펼침</span>` : '');
     }
 
     function selectAllRegions() {
@@ -1550,7 +1663,7 @@
     }
     // 각 선택 상자의 목록은 나머지 두 선택에 맞는 품목만으로 만듦 (예: 브랜드를 고르면 그 브랜드의 라인만 보임)
     function populateCatFilters(tabIdx) {
-        const data = tabIdx === '1' ? rawData : groupedData;
+        const data = tabIdx === '1' ? rawData : groupedView;
         const cf = catFilters[tabIdx];
         CAT_FIELDS.forEach(([k, idPrefix, allLabel, get]) => {
             const sel = document.getElementById(idPrefix + tabIdx);
@@ -1578,14 +1691,15 @@
 
     function refreshRegionView() {
         renderValueTab();
+        updateGroupedView();
         recomputeGrades();
         renderRegionBar();
         renderMainHead('1');
         renderMainHead('2');
         renderTable('tbody1', rawData, false);
-        renderTable('tbody2', groupedData, true);
+        renderTable('tbody2', groupedView, true);
         renderValueFooter('tfoot1', rawData);
-        renderValueFooter('tfoot2', groupedData);
+        renderValueFooter('tfoot2', groupedView);
         // 화면에서 뺀 권역의 항공긴급 필터는 끄고 버튼도 숨김
         ['1', '2'].forEach(t => ['us', 'uk', 'eu', 'jp'].forEach(k => {
             const btn = document.getElementById(`f${t}-${k}`);
@@ -1649,8 +1763,9 @@
         const af = activeFilters[tabIdx];
         const pf = plcFilters[tabIdx];
         const anyFilter = af.us || af.uk || af.eu || af.jp;
-        const data = tabIdx==='1' ? rawData : groupedData;
+        const data = tabIdx==='1' ? rawData : groupedView;
         const tbody = document.getElementById(`tbody${tabIdx}`);
+        tbody.querySelectorAll('tr.sub-row').forEach(tr => tr.remove());
         const rows = Array.from(tbody.getElementsByTagName('tr'));
 
         function getRowGroup(row) {
@@ -1717,7 +1832,14 @@
             }
             return parseInt(a.getAttribute('data-row-idx')) - parseInt(b.getAttribute('data-row-idx'));
         });
-        rows.forEach(tr => tbody.appendChild(tr));
+        rows.forEach(tr => {
+            tbody.appendChild(tr);
+            const row = data[parseInt(tr.getAttribute('data-row-idx'))];
+            if (!row || !row._parts) return;
+            const open = openSubs.has(row._key), tg = tr.querySelector('.sub-toggle');
+            if (tg) tg.textContent = (open ? '▼' : '▶') + tg.textContent.slice(1);
+            if (open && tr.style.display !== 'none') row._parts.forEach(p => tbody.appendChild(makeSubRow(p)));
+        });
     }
 
     /* ══════════════════════════════════════════
@@ -1731,12 +1853,12 @@
     }
 
     function openWaterfallModal(unifiedName) {
-        const row = groupedData.find(r => (r['통합 제품명']||'') === unifiedName);
+        const row = groupedView.find(r => rowKey(r) === unifiedName) || groupedData.find(r => rowKey(r) === unifiedName);
         if (!row) { alert('데이터를 찾을 수 없습니다: ' + unifiedName); return; }
         currentModalRow = row;
 
         document.getElementById('modal-title').textContent = `제품 상세 · ${row.name}`;
-        document.getElementById('modal-subtitle').textContent = `통합 제품명: ${unifiedName}`;
+        document.getElementById('modal-subtitle').textContent = `통합 제품명: ${row['통합 제품명']}` + (row._parts ? ` (${row._parts.slice(1).map(r => r.code).join(', ')} 포함)` : '');
 
         const today = new Date();
         const mon = getMondayOf(today);
@@ -2132,7 +2254,7 @@
 
     function buildWaterfall(row, region, useFcst = false) {
         if (!row) return [];
-        const unifiedName = row['통합 제품명']||'';
+        const unifiedName = rowKey(row);
         const schedules = (waterfallData[unifiedName] || []).filter(s => s.region === region && s.date); // ETA 미정(TBD) 이벤트는 주차 배치 불가 — renderWaterfall에서 별도 안내
 
         const initialStock = row[`${region}_stock`];
@@ -2308,7 +2430,7 @@
         const rows = buildWaterfall(currentModalRow, region, useFcstSales);
 
         // ETA 미정(TBD) 이동중 재고 — 날짜가 없어 주차별 입고에 넣을 수 없으므로 별도 안내
-        const tbdEvents = (waterfallData[currentModalRow['통합 제품명']||''] || [])
+        const tbdEvents = (waterfallData[rowKey(currentModalRow)] || [])
             .filter(s => s.region === region && !s.date);
         const tbdHtml = tbdEvents.length ? `
             <div style="background:#fffbeb; border:1px solid #fcd34d; border-radius:8px; padding:10px 14px; margin-bottom:14px; font-size:12px; color:#92400e;">
@@ -2392,7 +2514,7 @@
     /* 일별 판매 추이 렌더 (최근 28일, US/UK/EU) */
     function renderDailySales() {
         if (!currentModalRow) return;
-        const unifiedName = currentModalRow['통합 제품명'] || '';
+        const unifiedName = rowKey(currentModalRow);
         const entry = dailySalesData[unifiedName];
         const cont = document.getElementById('modal-daily-content');
 
@@ -2456,7 +2578,7 @@
     /* 국내 입고 예정 렌더 */
     function renderInbound() {
         if (!currentModalRow) return;
-        const unifiedName = currentModalRow['통합 제품명'] || '';
+        const unifiedName = rowKey(currentModalRow);
         const entry = inboundData[unifiedName];
         const cont = document.getElementById('modal-inbound-content');
 
@@ -2545,7 +2667,7 @@ const items = [...entry.items].sort((a,b) => {
         swingMonth = v;
         renderSwingKPI();
         renderTable('tbody1', rawData, false);
-        renderTable('tbody2', groupedData, true);
+        renderTable('tbody2', groupedView, true);
         applyFilters('1'); applyFilters('2');
     }
 
@@ -2577,7 +2699,7 @@ const items = [...entry.items].sort((a,b) => {
         document.getElementById('compare-hint').textContent =
             compareDate ? `▲▼ = ${compareDate} 대비 변화 · ⚠︎ 위험전이 = 그때는 안전, 지금 항공긴급` : '';
         renderTable('tbody1', rawData, false);
-        renderTable('tbody2', groupedData, true);
+        renderTable('tbody2', groupedView, true);
         applyFilters('1');   // 재렌더로 풀린 검색/필터 상태 복원
         applyFilters('2');
     }
@@ -2616,7 +2738,7 @@ const items = [...entry.items].sort((a,b) => {
                 () => alert('엑셀 라이브러리를 불러오지 못했습니다. 인터넷 연결을 확인하거나 xlsx.full.min.js를 대시보드와 같은 폴더에 두세요.')));
     }
     function _visibleRows(tabIdx) {
-        const data = tabIdx === '1' ? rawData : groupedData;
+        const data = tabIdx === '1' ? rawData : groupedView;
         const tbody = document.getElementById('tbody' + tabIdx);
         const out = [];
         Array.from(tbody.getElementsByTagName('tr')).forEach(tr => {
