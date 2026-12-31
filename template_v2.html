@@ -313,7 +313,7 @@
         </div>
         <div class="kpi-card air">
             <div class="kpi-label air">✈️ 항공 긴급 필요</div>
-            <div class="kpi-value air" id="kpi-urgent">— <span>SKU</span></div>
+            <div class="kpi-value air" id="kpi-urgent" title="EU·JP는 권역 전용 코드(EUMX/JPMX)와 글로벌 코드를 같은 제품으로 합친 기준 (Slack 알림의 EU도 같은 기준)">— <span>SKU</span></div>
             <div class="kpi-region-breakdown">
                 <span class="r-us" id="kpi-urgent-us">US 0</span>
                 <span class="r-uk" id="kpi-urgent-uk">UK 0</span>
@@ -1137,13 +1137,11 @@
             regionValue.uk += (row.uk_value || 0);
             regionValue.eu += (row.eu_value || 0);
 
-            const usAirHit=isAirUrgent(row,'us'), ukAirHit=isAirUrgent(row,'uk'), euAirHit=isAirUrgent(row,'eu');
+            // 항공 긴급: EU·JP는 권역 전용 코드(EUMX/JPMX)와 글로벌 코드를 묶은 기준이라 아래에서 따로 셈
+            const usAirHit=isAirUrgent(row,'us'), ukAirHit=isAirUrgent(row,'uk');
             if (usAirHit) urgentUsCount++;
             if (ukAirHit) urgentUkCount++;
-            if (euAirHit) urgentEuCount++;
-            const jpAirHit=isAirUrgent(row,'jp');
-            if (jpAirHit) urgentJpCount++;
-            if (usAirHit||ukAirHit||euAirHit||jpAirHit) urgentSet.add(idx);
+            if (usAirHit||ukAirHit) urgentSet.add(rowKey(row));
 
             let breached=false;
             if (usT<usS) { totalShortage+=(usS-usT); breached=true; }
@@ -1162,6 +1160,12 @@
                 (!isNaN(ukDays)&&ukDays>365&&row.uk_sales>0) ||
                 (!isNaN(euDays)&&euDays>365&&row.eu_sales>0)) overstockSet.add(idx);
         });
+
+        ['eu','jp'].forEach(rg => regionView(rg).forEach(row => {
+            if (!isAirUrgent(row, rg)) return;
+            if (rg === 'eu') urgentEuCount++; else urgentJpCount++;
+            urgentSet.add(rowKey(row._parts ? row._parts[1] : row));   // 묶인 제품은 글로벌 코드로 세어 US/UK와 중복 집계 방지
+        }));
 
         const avgDays = sumSalesForAvg>0 ? (sumTotalForAvg/sumSalesForAvg).toFixed(1) : '—';
         const grandTotal = usStock+ukStock+euStock;
@@ -1509,11 +1513,10 @@
         }
         return out;
     }
-    function updateGroupedView() {
-        const region = selectedRegions.length === 1 ? selectedRegions[0] : null;
+    /* 권역 하나 기준의 통합 제품명 목록 (묶을 게 없으면 groupedData 그대로) */
+    function regionView(region) {
         const defs = (region && gradeMeta && gradeMeta.region_merge && gradeMeta.region_merge[region]) || [];
-        mergedCount = defs.length;
-        if (!defs.length) { groupedView = groupedData; return; }
+        if (!defs.length) return groupedData;
         if (!_regionViews[region]) {
             const byKey = new Map(groupedData.map(r => [r['통합 제품명'], r]));
             const hidden = new Set(), merged = new Map();
@@ -1525,7 +1528,11 @@
             });
             _regionViews[region] = groupedData.filter(r => !hidden.has(r['통합 제품명'])).map(r => merged.get(r['통합 제품명']) || r);
         }
-        groupedView = _regionViews[region];
+        return _regionViews[region];
+    }
+    function updateGroupedView() {
+        groupedView = selectedRegions.length === 1 ? regionView(selectedRegions[0]) : groupedData;
+        mergedCount = groupedView === groupedData ? 0 : groupedView.filter(r => r._parts).length;
     }
     /* 등급 모수도 묶은 단위로 합산 */
     function groupedUniverse() {

@@ -3117,7 +3117,7 @@ def run_dashboard_generator():
             print(f"   > 국내창고(슬랙 알림용) 재고: {len(slack_domestic)}개 코드, 합계 {sum(slack_domestic.values()):,}")
         else:
             print("   > ℹ️ 국내재고/ 폴더에 파일 없음 — 국내재고 차감 없이 계산")
-        save_slack_message(json_tab1, slack_domestic)
+        save_slack_message(json_tab1, slack_domestic, (grade_meta or {}).get('region_merge'))
     except Exception as e:
         print(f"   > ⚠️ Slack 메시지 준비 실패(빌드에는 영향 없음): {e}")
 
@@ -3306,15 +3306,40 @@ def parse_slack_domestic_stock(master_df, folder=None):
         stock[c] = stock.get(c, 0) + q
     return stock
 
-def build_shortage_report(json_tab1, domestic_map=None):
+def merged_region_overrides(json_tab1, region_merge):
+    """권역 전용 코드(EUMX)와 글로벌 코드를 묶은 제품의 그 권역 수치를 대표 코드 1개에 몰아준다 (대시보드 EU 단독 보기와 같은 기준).
+    대표 = 그 권역에서 가장 많이 팔리는 코드. 나머지 코드는 그 권역 부족 판정에서 뺌(None).
+    반환: {(코드, 권역): {'total','safety','days','heavy'} 또는 None}"""
+    by_group = {}
+    for row in json_tab1:
+        by_group.setdefault(str(row.get('통합 제품명', '')), []).append(row)
+    out = {}
+    for region, lst in (region_merge or {}).items():
+        for d in lst:
+            rows = [r for g in [d['parent']] + d['members'] for r in by_group.get(g, [])]
+            if not rows or f'{region}_total' not in rows[0]:   # 이 행에 없는 권역(JP)은 알림 대상이 아님
+                continue
+            lead = max(rows, key=lambda r: r.get(f'{region}_sales', 0) or 0)
+            for r in rows:
+                out[(r['code'], region)] = None
+            out[(lead['code'], region)] = {
+                'total': sum(r.get(f'{region}_total', 0) or 0 for r in rows),
+                'safety': d['over'][f'{region}_safety'], 'days': d['over'][f'{region}_days'],
+                'heavy': any(r.get('is_heavy') for r in rows)}
+    return out
+
+
+def build_shortage_report(json_tab1, domestic_map=None, region_merge=None):
     """tab1 JSON에서 부족 SKU를 '코드 단위로 국가 합산'해 단일 리스트로 반환.
     - 부족재고 수량 = 부족한 권역들의 필요량 합계 − 국내창고 재고
     - 필요시점 = 부족 권역 중 가장 급한 회전일(최소)
     - 사유(항공긴급 여부) = 부족 권역 중 하나라도 항공긴급이면 항공긴급
+    - region_merge: 주면 EU는 유럽 전용 코드(EUMX) 재고를 글로벌 코드와 합쳐서 판정
     - domestic_map: 국내창고(용인메인/서브/안성죽산 합산) 코드별 재고. 주면 이 값을 차감,
       없으면 대시보드 kr_stock(콜로세움)으로 폴백.
     MX 코드는 선크림(MX00086/87 등)만 포함하고 나머지는 제외."""
     items = []
+    merged_vals = merged_region_overrides(json_tab1, region_merge)
     for row in json_tab1:
         code = str(row.get('code', ''))
         name = str(row.get('name', ''))
@@ -3326,11 +3351,18 @@ def build_shortage_report(json_tab1, domestic_map=None):
         any_air = False
         is_short = False
         for region, _label, _short, base_thr in SLACK_REGION_META:
-            days = _slack_days_val(row.get(f'{region}_days'))
-            extra = 30 if row.get('is_heavy') else 0
+            if (row.get('code'), region) in merged_vals:
+                mv = merged_vals[(row.get('code'), region)]
+                if mv is None:
+                    continue
+            else:
+                mv = {'total': row.get(f'{region}_total', 0), 'safety': row.get(f'{region}_safety', 0),
+                      'days': row.get(f'{region}_days'), 'heavy': row.get('is_heavy')}
+            days = _slack_days_val(mv['days'])
+            extra = 30 if mv['heavy'] else 0
             is_air = days <= base_thr + extra
-            total = row.get(f'{region}_total', 0) or 0
-            safety = row.get(f'{region}_safety', 0) or 0
+            total = mv['total'] or 0
+            safety = mv['safety'] or 0
             is_danger = safety > 0 and total < safety
             if not (is_air or is_danger):
                 continue
@@ -3390,7 +3422,7 @@ def format_shortage_message(items):
     today = datetime.now().strftime('%Y-%m-%d %H:%M')
     lines = [
         f":package: *재고 부족 알림* — {today} 빌드",
-        f"항공긴급 {len(air)}건 · 안전재고 미달 {len(safe)}건 · _제조사별 · 상품코드·제품명·부족수량(해외+국내재고 차감후)·필요시점_ · MX코드는 선크림만 포함",
+        f"항공긴급 {len(air)}건 · 안전재고 미달 {len(safe)}건 · _제조사별 · 상품코드·제품명·부족수량(해외+국내재고 차감후)·필요시점_ · MX코드는 선크림만 포함 · EU는 유럽 전용 코드(EUMX) 재고 합산 기준",
     ]
 
     def render(it):
@@ -3420,10 +3452,10 @@ SLACK_MSG_FILE = 'slack_message.txt'      # app.py 빌드 때 렌더한 부족 �
 SLACK_PAUSE_FILE = 'slack_paused.txt'     # 존재하면 발송 정지
 SLACK_MARKER_FILE = 'slack_last_sent.txt' # 마지막 발송 날짜 (하루 1회 가드)
 
-def save_slack_message(json_tab1, domestic_map=None):
+def save_slack_message(json_tab1, domestic_map=None, region_merge=None):
     """부족재고 메시지를 렌더해 파일로 저장(발송하지 않음).
     실제 발송은 update.bat의 최종 업로드(git push) 성공 후 `python app.py --send-slack`에서 1회만 수행."""
-    items = build_shortage_report(json_tab1, domestic_map)
+    items = build_shortage_report(json_tab1, domestic_map, region_merge)
     message = format_shortage_message(items)
     if message is None:
         message = ":white_check_mark: *재고 부족 알림* — 항공긴급/안전재고 미달 SKU 없음"
