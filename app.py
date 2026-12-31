@@ -1048,20 +1048,29 @@ def parse_forecast_sales(file_path, base_year=2026):
 
 def build_pallet_map(path='마스터 계정.xlsx', sheet_name='패킹리스트'):
     """마스터 계정.xlsx의 '패킹리스트' 탭에서 품목코드별 팔렛트당 개입수 추출.
-    헤더는 2행 고정, A열=품목코드, N열=아웃박스 입수량, V열=1PLT 카톤박스 총 적재수량.
-    팔렛트당 개입수 = N × V.
+    '품목코드'가 있는 행을 헤더로 찾고, '아웃박스 입수량'·'1PLT 카톤박스 총 적재 수량' 열을 이름으로 찾음
+    (2026-12-31 양식 변경으로 행·열이 밀려도 읽도록). '변경전'/'변경후' 블록이 있으면 왼쪽(변경전) 값 사용.
+    팔렛트당 개입수 = 아웃박스 입수량 × 1PLT 카톤박스 총 적재 수량.
     """
     if not os.path.exists(path):
         return {}
     try:
-        df = pd.read_excel(path, sheet_name=sheet_name, header=1)
+        raw = pd.read_excel(path, sheet_name=sheet_name, header=None)
+        hdr = next((r for r in range(min(10, len(raw)))
+                    if any(str(v).strip() == '품목코드' for v in raw.iloc[r])), None)
+        if hdr is None:
+            print("   > ⚠️ 팔렛트 환산표에서 '품목코드' 헤더를 찾지 못함")
+            return {}
+        df = raw.iloc[hdr + 1:].copy()
+        names = [re.sub(r'\s+', '', str(v)) for v in raw.iloc[hdr]]
+        df.columns = [f"{n}#{i}" for i, n in enumerate(names)]
     except Exception as e:
         print(f"   > ⚠️ 팔렛트 환산표 파싱 실패: {e}")
         return {}
 
-    code_col = df.columns[0]
+    code_col = next(c for c in df.columns if c.startswith('품목코드#'))
     box_col = next((c for c in df.columns if '아웃박스' in str(c) and '입수' in str(c)), None)
-    plt_col = next((c for c in df.columns if '1PLT' in str(c) and '적재' in str(c)), None)
+    plt_col = next((c for c in df.columns if '1PLT' in str(c) and '적재수량' in str(c)), None)
     if box_col is None or plt_col is None:
         print(f"   > ⚠️ 팔렛트 환산표 컬럼 못 찾음 (box={box_col}, plt={plt_col})")
         return {}
@@ -2828,6 +2837,9 @@ def run_dashboard_generator():
                 json_tab1_v2, json_tab2_v2, master_df,
                 {'us': excel_us_sales, 'uk': excel_uk_sales, 'eu': excel_eu_sales, 'jp': excel_jp_sales},
                 excluded_codes, unreg_rows=unreg_rows, jp_sales_df=jp_sales_df, jp_daily=jp_daily)
+            # 워터폴 'PLT 보충 필요' 표시용: 통합 제품명(대표코드) 자신의 파렛트당 수량 (구코드 값으로 추정하지 않음)
+            for row in json_tab2_v2:
+                row['pallet_units'] = int(pallet_map.get(str(row.get('code', '')).strip().upper(), 0))
             print(f"   > 기간 {grade_meta['months'][0]} ~ {grade_meta['months'][-1]}, "
                   f"전제품 판매 {grade_meta['total_qty']:,}개 | 개별코드 {grade_meta['count_tab1']} | 통합제품명 {grade_meta['count_tab2']}")
             if grade_meta.get('category_missing'):

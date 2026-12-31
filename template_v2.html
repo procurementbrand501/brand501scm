@@ -2277,6 +2277,15 @@
         return h;
     }
 
+    /* 잔여재고가 마이너스일 때 보충에 필요한 파렛트 수 (그 주까지 누적 부족분, 올림) */
+    function pltNeedText(remain) {
+        if (remain >= 0) return '';
+        const unit = (currentModalRow && currentModalRow.pallet_units) || 0;
+        const st = 'font-size:11px; font-weight:600; white-space:nowrap;';
+        if (!unit) return ` <span style="${st} color:#94a3b8;" title="마스터 계정.xlsx '패킹리스트' 탭에 이 품목코드의 아웃박스 입수량·1PLT 총 적재 수량을 넣으면 표시됩니다.">(PLT 정보 없음)</span>`;
+        return ` <span style="${st} color:#b91c1c;" title="이 주까지 누적 부족 ${(-remain).toLocaleString()}개 ÷ 1PLT ${unit.toLocaleString()}개 (올림) — 매주 더하는 수량이 아님">(${Math.ceil(-remain / unit).toLocaleString()} PLT 보충 필요)</span>`;
+    }
+
     function renderWaterfall(region) {
         currentWfRegion = region;
         const cont = document.getElementById('modal-waterfall-content');
@@ -2353,7 +2362,7 @@
                 <th>주판매</th>
                 <th style="color:#b45309;" title="${seedTitle}">fake(seeding)<br><span style="font-size:10.5px; font-weight:500; color:#64748b;">${seedBasis}</span></th>
                 <th title="기초재고 + 입고 − 주판매 − fake(seeding) · 권장 부킹·부킹 관리 계산 기준">잔여재고<br><span style="font-size:10.5px; font-weight:500; color:#64748b;">(주판매+씨딩 반영)</span></th>
-                <th title="기초재고 + 입고 − 주판매 (seeding 미반영)">잔여재고<br><span style="font-size:10.5px; font-weight:500; color:#64748b;">(주판매만 반영)</span></th>
+                <th title="기초재고 + 입고 − 주판매 (seeding 미반영) · PLT = 그 주까지 누적 부족분 ÷ 1PLT 수량(올림)">잔여재고<br><span style="font-size:10.5px; font-weight:500; color:#64748b;">(주판매만 반영)</span></th>
             </tr></thead><tbody>`;
         html += renderPastRows(region);
         rows.forEach((r, i) => {
@@ -2373,7 +2382,7 @@
                 <td>${r.weekSales.toLocaleString()}</td>
                 <td style="color:#b45309;">${r.weekSeed ? r.weekSeed.toLocaleString() : '-'}</td>
                 <td>${r.closing.toLocaleString()}</td>
-                <td style="${r.closingNoSeed < 0 ? 'color:#b91c1c;' : ''}"><strong>${r.closingNoSeed.toLocaleString()}</strong></td>
+                <td style="${r.closingNoSeed < 0 ? 'color:#b91c1c;' : ''}"><strong>${r.closingNoSeed.toLocaleString()}</strong>${pltNeedText(r.closingNoSeed)}</td>
             </tr>`;
         });
         html += `</tbody></table>`;
